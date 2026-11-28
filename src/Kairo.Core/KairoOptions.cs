@@ -53,6 +53,26 @@ public sealed class KairoOptions
     /// </summary>
     public TimeSpan ServerTimeout { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// How long a succeeded job, with its history, is kept after it finished; <see langword="null"/> keeps it forever.
+    /// An idempotency key is free again once its job is deleted.
+    /// </summary>
+    public TimeSpan? SucceededJobRetention { get; set; } = TimeSpan.FromDays(1);
+
+    /// <summary>How long a cancelled job is kept after it was cancelled; <see langword="null"/> keeps it forever.</summary>
+    public TimeSpan? CancelledJobRetention { get; set; } = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// How long a dead-lettered job is kept, so its error can still be looked into; <see langword="null"/> keeps it forever.
+    /// </summary>
+    public TimeSpan? DeadLetteredJobRetention { get; set; } = TimeSpan.FromDays(30);
+
+    /// <summary>
+    /// How often the leader deletes the finished jobs that are past their retention. Retention applies to the
+    /// whole storage: when several applications share one, the shortest retention of their leaders wins.
+    /// </summary>
+    public TimeSpan CleanupInterval { get; set; } = TimeSpan.FromMinutes(5);
+
     /// <summary>The number of attempts for jobs that do not set <see cref="JobOptions.MaxAttempts"/>.</summary>
     public int DefaultMaxAttempts { get; set; } = 5;
 

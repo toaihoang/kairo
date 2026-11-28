@@ -205,6 +205,38 @@ public class KairoServerTests
     }
 
     [Fact]
+    public void Retention_IsBoundFromConfiguration()
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Kairo:SucceededJobRetention"] = "02:00:00",
+                ["Kairo:DeadLetteredJobRetention"] = "36500.00:00:00",
+            })
+            .Build();
+
+        ServiceCollection services = new ServiceCollection();
+        services.AddKairo(configuration.GetSection(KairoOptions.SectionName), kairo => kairo.UseInMemoryStorage());
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        KairoOptions options = provider.GetRequiredService<IOptions<KairoOptions>>().Value;
+        Assert.Equal(TimeSpan.FromHours(2), options.SucceededJobRetention);
+        Assert.Equal(TimeSpan.FromDays(36500), options.DeadLetteredJobRetention);
+        Assert.Equal(TimeSpan.FromDays(1), options.CancelledJobRetention);
+    }
+
+    [Fact]
+    public async Task ZeroRetention_FailsStartup()
+    {
+        using IHost host = BuildHost(kairo => kairo
+            .AddJob<RecordingJob>()
+            .Configure(options => options.DeadLetteredJobRetention = TimeSpan.Zero));
+
+        OptionsValidationException exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+        Assert.Contains("DeadLetteredJobRetention", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ServerTimeout_ShorterThanTwoHeartbeats_FailsStartup()
     {
         using IHost host = BuildHost(kairo => kairo

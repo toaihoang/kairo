@@ -72,4 +72,10 @@ internal static partial class Log
 
     [LoggerMessage(23, LogLevel.Warning, "Could not remove this server or its leadership from storage; they expire after the server timeout.")]
     public static partial void CoordinationCleanupFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(24, LogLevel.Information, "Deleted {Count} {State} job(s) older than their retention of {Retention}.")]
+    public static partial void JobsDeleted(ILogger logger, int count, JobState state, TimeSpan retention);
+
+    [LoggerMessage(25, LogLevel.Error, "Deleting old finished jobs failed; it will be tried again on the next run.")]
+    public static partial void CleanupFailed(ILogger logger, Exception exception);
 }

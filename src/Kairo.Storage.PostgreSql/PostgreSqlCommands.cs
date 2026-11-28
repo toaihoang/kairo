@@ -34,6 +34,22 @@ internal sealed class PostgreSqlCommands
 
         GetLockOwner = $"select owner from {schema}.locks where name = @name and expires_at > @now";
 
+        // SKIP LOCKED: two cleaners at once delete different jobs instead of waiting for each other.
+        // job_history rows go with their job (on delete cascade).
+        DeleteFinishedJobs = $"""
+            with expired as (
+                select id
+                from {schema}.jobs
+                where state = @state and completed_at < @completed_before
+                order by completed_at, id
+                limit @max_count
+                for update skip locked
+            )
+            delete from {schema}.jobs as job
+            using expired
+            where job.id = expired.id
+            """;
+
         CountJobs = $"select queue, state, count(*) from {schema}.jobs group by queue, state order by queue, state";
 
         // A null filter matches every job; the parameters are typed, so "is null" works for them.
@@ -313,4 +329,6 @@ internal sealed class PostgreSqlCommands
     public string CountJobs { get; }
 
     public string ListJobs { get; }
+
+    public string DeleteFinishedJobs { get; }
 }

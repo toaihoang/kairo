@@ -24,6 +24,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
     private readonly LeaseRenewer _leaseRenewer;
     private readonly RecurringJobScheduler _scheduler;
     private readonly ServerCoordinator _coordinator;
+    private readonly JobCleaner _cleaner;
     private readonly IEnumerable<IJobNotificationListener> _notificationListeners;
     private readonly TimeProvider _timeProvider;
     private readonly ILoggerFactory _loggerFactory;
@@ -45,6 +46,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
         LeaseRenewer leaseRenewer,
         RecurringJobScheduler scheduler,
         ServerCoordinator coordinator,
+        JobCleaner cleaner,
         IEnumerable<IJobNotificationListener> notificationListeners,
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory)
@@ -57,6 +59,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
         _leaseRenewer = leaseRenewer;
         _scheduler = scheduler;
         _coordinator = coordinator;
+        _cleaner = cleaner;
         _notificationListeners = notificationListeners;
         _timeProvider = timeProvider;
         _loggerFactory = loggerFactory;
@@ -85,6 +88,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
         _backgroundTasks.Add(Task.Run(() => _leaseRenewer.RunAsync(_stopBackground.Token), CancellationToken.None));
         _backgroundTasks.Add(Task.Run(() => _coordinator.RunAsync(_stopBackground.Token), CancellationToken.None));
         _schedulerTask = Task.Run(() => _scheduler.RunAsync(_stopFetching.Token), CancellationToken.None);
+        _backgroundTasks.Add(Task.Run(() => _cleaner.RunAsync(_stopFetching.Token), CancellationToken.None));
 
         // Storage notifications (for example from other processes) wake the workers like local enqueues do.
         foreach (IJobNotificationListener listener in _notificationListeners)

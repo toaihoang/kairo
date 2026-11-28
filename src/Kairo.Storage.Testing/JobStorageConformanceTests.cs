@@ -830,6 +830,61 @@ public abstract class JobStorageConformanceTests
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.ListJobsAsync(new JobQuery { Offset = offset, Limit = limit }, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task DeleteFinishedJobs_DeletesTheOldestJobsOfTheStateBeforeTheCutoff_UpToTheMaximum()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        foreach (string id in new[] { "succeeded-1", "succeeded-2", "succeeded-3", "succeeded-late", "dead" })
+        {
+            await storage.CreateAsync(OwnQueueJob(id), CancellationToken.None);
+        }
+
+        await FinishAsync(storage, "succeeded-2", JobState.Succeeded, Now.AddMinutes(2));
+        await FinishAsync(storage, "succeeded-1", JobState.Succeeded, Now.AddMinutes(1));
+        await FinishAsync(storage, "succeeded-3", JobState.Succeeded, Now.AddMinutes(3));
+        await FinishAsync(storage, "succeeded-late", JobState.Succeeded, Now.AddMinutes(10));
+        await FinishAsync(storage, "dead", JobState.DeadLettered, Now.AddMinutes(1));
+        await storage.CreateAsync(NewJob("waiting", Now), CancellationToken.None);
+
+        int deleted = await storage.DeleteFinishedJobsAsync(JobState.Succeeded, Now.AddMinutes(5), maxCount: 2, CancellationToken.None);
+
+        Assert.Equal(2, deleted);
+        Assert.Null(await storage.GetAsync("succeeded-1", CancellationToken.None));
+        Assert.Null(await storage.GetAsync("succeeded-2", CancellationToken.None));
+        Assert.Empty(await storage.GetHistoryAsync("succeeded-1", CancellationToken.None));
+        Assert.NotNull(await storage.GetAsync("succeeded-3", CancellationToken.None));
+        Assert.NotNull(await storage.GetAsync("succeeded-late", CancellationToken.None));
+        Assert.NotNull(await storage.GetAsync("dead", CancellationToken.None));
+        Assert.NotNull(await storage.GetAsync("waiting", CancellationToken.None));
+
+        // The cutoff is exclusive, and nothing is left before it after the next call.
+        Assert.Equal(1, await storage.DeleteFinishedJobsAsync(JobState.Succeeded, Now.AddMinutes(5), maxCount: 10, CancellationToken.None));
+        Assert.Equal(0, await storage.DeleteFinishedJobsAsync(JobState.Succeeded, Now.AddMinutes(10), maxCount: 10, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task DeleteFinishedJobs_FreesTheIdempotencyKey()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("first") with { IdempotencyKey = "key" }, CancellationToken.None);
+        await FinishAsync(storage, "first", JobState.Succeeded, Now);
+
+        await storage.DeleteFinishedJobsAsync(JobState.Succeeded, Now.AddMinutes(1), maxCount: 10, CancellationToken.None);
+        string second = await storage.CreateAsync(NewJob("second", Now) with { IdempotencyKey = "key" }, CancellationToken.None);
+
+        Assert.Equal("second", second);
+    }
+
+    [Fact]
+    public async Task DeleteFinishedJobs_OfAStateThatIsNotFinished_OrWithoutAMaximum_Throws()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.DeleteFinishedJobsAsync(JobState.Enqueued, Now, maxCount: 10, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.DeleteFinishedJobsAsync(JobState.Awaiting, Now, maxCount: 10, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.DeleteFinishedJobsAsync(JobState.Succeeded, Now, maxCount: 0, CancellationToken.None));
+    }
+
     /// <summary>A job in a queue of its own, named after it, so <see cref="FinishAsync"/> takes exactly this job.</summary>
     protected static JobRecord OwnQueueJob(string id)
     {

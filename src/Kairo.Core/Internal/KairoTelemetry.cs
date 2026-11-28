@@ -30,6 +30,7 @@ internal sealed class KairoTelemetry : IDisposable
     private readonly Histogram<double> _duration;
     private readonly Histogram<double> _waitTime;
     private readonly UpDownCounter<long> _active;
+    private readonly Counter<long> _deleted;
 
     // The meter factory is missing when Kairo runs without metrics set up, for example in KairoTestHost.
     public KairoTelemetry(IMeterFactory? meterFactory = null)
@@ -50,6 +51,7 @@ internal sealed class KairoTelemetry : IDisposable
         _duration = _meter.CreateHistogram("kairo.job.duration", "s", "How long job runs took.", tags: null, secondsAdvice);
         _waitTime = _meter.CreateHistogram("kairo.job.wait_time", "s", "Time from a job's due time to the start of its run.", tags: null, secondsAdvice);
         _active = _meter.CreateUpDownCounter<long>("kairo.job.active", "{run}", "Job runs in progress.");
+        _deleted = _meter.CreateCounter<long>("kairo.job.deleted", "{job}", "Finished jobs deleted after their retention.");
     }
 
     public static ActivitySource ActivitySource { get; } = new ActivitySource(KairoDiagnostics.ActivitySourceName);
@@ -155,6 +157,11 @@ internal sealed class KairoTelemetry : IDisposable
             activity.AddException(error);
             activity.SetStatus(ActivityStatusCode.Error, error.Message);
         }
+    }
+
+    public void JobsDeleted(JobState state, int count)
+    {
+        _deleted.Add(count, new KeyValuePair<string, object?>("kairo.job.state", state.ToString()));
     }
 
     public void Dispose()

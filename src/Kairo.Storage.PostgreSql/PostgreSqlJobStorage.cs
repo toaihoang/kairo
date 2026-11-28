@@ -460,6 +460,24 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return jobs;
     }
 
+    public async Task<int> DeleteFinishedJobsAsync(JobState state, DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
+    {
+        if (!state.IsTerminal())
+        {
+            throw new ArgumentException($"Only finished jobs can be deleted, not {state} ones.", nameof(state));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.DeleteFinishedJobs, connection);
+        PostgreSqlParameters.AddSmallInt(command, "state", (int)state);
+        PostgreSqlParameters.AddTime(command, "completed_before", completedBefore);
+        PostgreSqlParameters.AddInteger(command, "max_count", maxCount);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)

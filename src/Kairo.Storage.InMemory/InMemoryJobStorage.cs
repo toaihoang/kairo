@@ -386,6 +386,64 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.FromResult<IReadOnlyList<JobRecord>>(page);
     }
 
+    public Task<int> DeleteFinishedJobsAsync(JobState state, DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
+    {
+        if (!state.IsTerminal())
+        {
+            throw new ArgumentException($"Only finished jobs can be deleted, not {state} ones.", nameof(state));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+
+        lock (_lock)
+        {
+            List<JobRecord> expired = new List<JobRecord>();
+            foreach (JobRecord job in _jobs.Values)
+            {
+                if (job.State == state && job.CompletedAt < completedBefore)
+                {
+                    expired.Add(job);
+                }
+            }
+
+            expired.Sort(CompareByCompletedAt);
+            int deleted = 0;
+            foreach (JobRecord job in expired.Take(maxCount))
+            {
+                DeleteJobWhileLocked(job);
+                deleted++;
+            }
+
+            return Task.FromResult(deleted);
+        }
+    }
+
+    /// <summary>Removes a finished job from every index; it is in neither the waiting nor the processing index.</summary>
+    private void DeleteJobWhileLocked(JobRecord job)
+    {
+        _jobs.Remove(job.Id);
+        _history.Remove(job.Id);
+        _awaitingJobIdsByParent.Remove(job.Id);
+
+        if (job.IdempotencyKey is not null
+            && _jobIdsByIdempotencyKey.TryGetValue(job.IdempotencyKey, out string? keyOwner)
+            && string.Equals(keyOwner, job.Id, StringComparison.Ordinal))
+        {
+            _jobIdsByIdempotencyKey.Remove(job.IdempotencyKey);
+        }
+    }
+
+    private static int CompareByCompletedAt(JobRecord first, JobRecord second)
+    {
+        int byCompletedAt = Nullable.Compare(first.CompletedAt, second.CompletedAt);
+        if (byCompletedAt != 0)
+        {
+            return byCompletedAt;
+        }
+
+        return string.CompareOrdinal(first.Id, second.Id);
+    }
+
     private static bool Matches(JobRecord job, JobQuery query)
     {
         if (query.State.HasValue && job.State != query.State.Value)

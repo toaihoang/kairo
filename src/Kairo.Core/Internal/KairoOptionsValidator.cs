@@ -44,6 +44,11 @@ internal sealed class KairoOptionsValidator : IValidateOptions<KairoOptions>
             errors.Add("Kairo:ApplicationName must not be empty when it is set.");
         }
 
+        AddErrorIfNotPositive(errors, options.CleanupInterval, nameof(KairoOptions.CleanupInterval));
+        AddErrorIfSetAndNotPositive(errors, options.SucceededJobRetention, nameof(KairoOptions.SucceededJobRetention));
+        AddErrorIfSetAndNotPositive(errors, options.CancelledJobRetention, nameof(KairoOptions.CancelledJobRetention));
+        AddErrorIfSetAndNotPositive(errors, options.DeadLetteredJobRetention, nameof(KairoOptions.DeadLetteredJobRetention));
+
         if (options.DefaultMaxAttempts < 1)
         {
             errors.Add("Kairo:DefaultMaxAttempts must be at least 1.");
@@ -76,6 +81,14 @@ internal sealed class KairoOptionsValidator : IValidateOptions<KairoOptions>
             {
                 errors.Add($"Kairo:Queues:{queue.Key}:WorkerCount must be at least 1.");
             }
+        }
+    }
+
+    private static void AddErrorIfSetAndNotPositive(List<string> errors, TimeSpan? value, string optionName)
+    {
+        if (value.HasValue && value.Value <= TimeSpan.Zero)
+        {
+            errors.Add($"Kairo:{optionName} must be greater than zero, or empty to keep the jobs forever.");
         }
     }
 

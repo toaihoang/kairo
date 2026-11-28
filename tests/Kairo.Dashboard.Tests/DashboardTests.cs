@@ -301,6 +301,11 @@ public sealed class DashboardTests : IAsyncDisposable
                 options.ServerName = "dashboard-test-server";
                 options.ApplicationName = "dashboard-tests";
                 options.Queues = new Dictionary<string, QueueOptions>(StringComparer.Ordinal) { ["server-queue"] = new QueueOptions() };
+
+                // The seeded jobs finished long ago; the leader would delete them right away.
+                options.SucceededJobRetention = null;
+                options.CancelledJobRetention = null;
+                options.DeadLetteredJobRetention = null;
             }));
 
         WebApplication app = builder.Build();

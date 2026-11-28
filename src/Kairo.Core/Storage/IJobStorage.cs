@@ -113,4 +113,12 @@ public interface IJobStorage
 
     /// <summary>Returns one page of the jobs that match <paramref name="query"/>, newest first.</summary>
     Task<IReadOnlyList<JobRecord>> ListJobsAsync(JobQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes up to <paramref name="maxCount"/> jobs in the terminal <paramref name="state"/> whose
+    /// <see cref="JobRecord.CompletedAt"/> is before <paramref name="completedBefore"/>, oldest first, with their
+    /// history, and returns how many it deleted. The idempotency keys of deleted jobs can be used again.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="state"/> is not terminal.</exception>
+    Task<int> DeleteFinishedJobsAsync(JobState state, DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken);
 }

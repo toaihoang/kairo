@@ -2,7 +2,7 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), and a read-only dashboard (phase 7).
+> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a read-only dashboard (phase 7), and retention of finished jobs (phase 8).
 
 ## Quick start
 ```csharp
@@ -146,6 +146,21 @@ Servers that share one storage coordinate through it; there is nothing else to s
 - **Leadership is an optimization, not the safety net.** Each recurring tick is a compare-and-set in storage, so even two servers that briefly both think they lead never create an occurrence twice.
 - **Keep the server clocks in sync (NTP).** Leases, heartbeats and leadership compare times written by different servers.
 
+## Retention
+Finished jobs are deleted with their history once they are older than their retention, so the storage does not grow forever:
+
+| Option | Default | Applies to |
+|---|---|---|
+| `SucceededJobRetention` | 1 day | Succeeded jobs |
+| `CancelledJobRetention` | 1 day | Cancelled jobs, such as continuations whose condition was not met |
+| `DeadLetteredJobRetention` | 30 days | Dead-lettered jobs, kept longer so their errors can be looked into |
+
+- **Keep forever:** set an option to `null` in code (`options.DeadLetteredJobRetention = null`). Configuration binding cannot set `null`, so use a very long retention there, such as `"36500.00:00:00"`.
+- **Who deletes:** the leader, every `CleanupInterval` (5 minutes), in batches of 1,000.
+- **Shared storage:** retention applies to the whole storage. When several applications share one, the shortest retention of their leaders wins.
+- **Idempotency lasts as long as the job.** Once a job is deleted, its idempotency key can create a new job.
+- **Continuations of a deleted job cannot be created.** `ContinueWithAsync` then throws, as for any unknown parent.
+
 ## Observability
 Kairo publishes traces and metrics through .NET's `ActivitySource` and `Meter`, named `"Kairo"`. It does not depend on OpenTelemetry; add the names to your setup:
 
@@ -166,6 +181,7 @@ builder.Services.AddOpenTelemetry()
 | `kairo.job.duration` | histogram (s) | How long runs took, with `kairo.job.outcome` |
 | `kairo.job.wait_time` | histogram (s) | Time from a job's due time to the start of its run: high values mean too few workers |
 | `kairo.job.active` | up-down counter | Runs in progress |
+| `kairo.job.deleted` | counter | Finished jobs deleted after their retention, tagged with `kairo.job.state` |
 | `kairo.server.leader` | gauge | 1 while this server leads its application, else 0; tagged with `kairo.application` and `kairo.server.name` |
 
 **Health check.** `KairoHealthCheck` reports whether this server's heartbeats reach the storage:
@@ -208,7 +224,7 @@ It is safe by default:
 Options: `LocalRequestsOnly`, `ShowPayloads`, `PageSize` (50, at most 200), `RefreshInterval` (the overview reloads every 10 seconds; `TimeSpan.Zero` turns it off) and `Title`.
 
 ## Writing a storage provider
-Implement `IJobStorage` (jobs, continuations, recurring jobs, locks and the server registry; `ContinuationRules` holds the shared continuation logic), then run the shared conformance tests from `Kairo.Storage.Testing` against it:
+Implement `IJobStorage` (jobs, continuations, recurring jobs, locks, the server registry, listing and retention; `ContinuationRules` holds the shared continuation logic), then run the shared conformance tests from `Kairo.Storage.Testing` against it:
 
 ```csharp
 public class MyStorageConformanceTests : JobStorageConformanceTests
