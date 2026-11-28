@@ -2,12 +2,16 @@ using System.Text.RegularExpressions;
 
 namespace Kairo.Storage.SqlServer;
 
+/// <summary>Settings of the SQL Server storage.</summary>
 public sealed partial class SqlServerStorageOptions
 {
+    /// <summary>The schema used unless <see cref="Schema"/> is set: "kairo".</summary>
     public const string DefaultSchema = "kairo";
 
+    /// <summary>The longest schema name SQL Server allows.</summary>
     public const int MaxSchemaLength = 128;
 
+    /// <summary>The connection string of the database that holds Kairo's tables.</summary>
     public string? ConnectionString { get; set; }
 
     /// <summary>

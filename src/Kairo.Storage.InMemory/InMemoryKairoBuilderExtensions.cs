@@ -2,6 +2,7 @@ using Kairo.Storage.InMemory;
 
 namespace Kairo;
 
+/// <summary>Registers the in-memory storage.</summary>
 public static class InMemoryKairoBuilderExtensions
 {
     /// <summary>

@@ -5,15 +5,19 @@ namespace Kairo;
 /// </summary>
 public sealed class JobContext
 {
+    /// <summary>The id of the job.</summary>
     public required string JobId { get; init; }
 
+    /// <summary>The name the job is registered under.</summary>
     public required string JobName { get; init; }
 
+    /// <summary>The queue the job was taken from.</summary>
     public required string Queue { get; init; }
 
     /// <summary>The 1-based number of this attempt.</summary>
     public required int Attempt { get; init; }
 
+    /// <summary>The number of attempts the job gets before it is dead-lettered.</summary>
     public required int MaxAttempts { get; init; }
 
     /// <summary>The time this run was planned for.</summary>

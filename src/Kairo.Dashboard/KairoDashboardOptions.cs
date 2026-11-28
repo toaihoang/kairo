@@ -3,6 +3,7 @@ namespace Kairo.Dashboard;
 /// <summary>Settings of the dashboard mapped with <c>MapKairoDashboard</c>.</summary>
 public sealed class KairoDashboardOptions
 {
+    /// <summary>The largest <see cref="PageSize"/>.</summary>
     public const int MaxPageSize = 200;
 
     /// <summary>

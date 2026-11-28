@@ -37,6 +37,7 @@ public sealed class RecurringSchedule
         return Cron(Format("*/{0} * * * * *", seconds));
     }
 
+    /// <summary>At the start of every minute.</summary>
     public RecurringSchedule EveryMinute() => Cron("* * * * *");
 
     /// <summary>Every <paramref name="minutes"/> minutes, counted from the start of each hour.</summary>
@@ -47,16 +48,20 @@ public sealed class RecurringSchedule
         return Cron(Format("*/{0} * * * *", minutes));
     }
 
+    /// <summary>At the start of every hour.</summary>
     public RecurringSchedule Hourly() => HourlyAt(0);
 
+    /// <summary>Every hour, <paramref name="minute"/> minutes past the hour (0 to 59).</summary>
     public RecurringSchedule HourlyAt(int minute)
     {
         ThrowIfInvalidMinute(minute);
         return Cron(Format("{0} * * * *", minute));
     }
 
+    /// <summary>Every day at midnight.</summary>
     public RecurringSchedule Daily() => DailyAt(0);
 
+    /// <summary>Every day at <paramref name="hour"/>:<paramref name="minute"/>, on a 24-hour clock.</summary>
     public RecurringSchedule DailyAt(int hour, int minute = 0)
     {
         ThrowIfInvalidHour(hour);
@@ -64,6 +69,7 @@ public sealed class RecurringSchedule
         return Cron(Format("{0} {1} * * *", minute, hour));
     }
 
+    /// <summary>Every week on <paramref name="day"/>, at <paramref name="hour"/>:<paramref name="minute"/>.</summary>
     public RecurringSchedule Weekly(DayOfWeek day, int hour = 0, int minute = 0)
     {
         ThrowIfInvalidHour(hour);
@@ -90,12 +96,14 @@ public sealed class RecurringSchedule
         return this;
     }
 
+    /// <summary>Evaluates the schedule in <paramref name="timeZone"/>. The default is UTC.</summary>
     public RecurringSchedule InTimeZone(TimeZoneInfo timeZone)
     {
         ArgumentNullException.ThrowIfNull(timeZone);
         return InTimeZone(timeZone.Id);
     }
 
+    /// <summary>Puts the occurrence jobs on <paramref name="queue"/> instead of the job's own queue.</summary>
     public RecurringSchedule OnQueue(string queue)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(queue);
@@ -103,6 +111,7 @@ public sealed class RecurringSchedule
         return this;
     }
 
+    /// <summary>What happens to occurrences that were missed, for example while no server ran. The default is <see cref="Misfire.FireOnce"/>.</summary>
     public RecurringSchedule OnMisfire(Misfire misfire)
     {
         MisfirePolicy = misfire;

@@ -30,6 +30,7 @@ public enum JobState
     Awaiting = 6,
 }
 
+/// <summary>Helpers for <see cref="JobState"/>.</summary>
 public static class JobStateExtensions
 {
     /// <summary>True for states a job never leaves.</summary>

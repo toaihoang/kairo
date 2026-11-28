@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to Kairo. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+The first release, 0.1.0.
+
+### Added
+- **Jobs:** fire-and-forget, delayed and recurring jobs (cron or a fluent schedule, with time zones and misfire policies), retries with backoff, timeouts, idempotency keys and a dead-letter state.
+- **Continuations:** `ContinueWithAsync` runs a job after another one succeeded, was dead-lettered, or finished either way.
+- **`[Job]` source generator:** registration without reflection, and the KAIRO001-006 analyzers. The libraries are trim- and Native AOT-compatible.
+- **Storage:** in-memory, PostgreSQL (with `LISTEN/NOTIFY` and transactional enqueue) and SQL Server 2014+ / Azure SQL. Shared conformance tests (`Kairo.Storage.Testing`) cover every storage.
+- **Several servers:** jobs are owned through leases; one leader per application schedules the recurring jobs, and removes dead servers so their jobs run elsewhere at once.
+- **Retention:** finished jobs are deleted after one day (succeeded, cancelled) or 30 days (dead-lettered), by default.
+- **Management:** requeue dead-lettered jobs; run, pause and resume recurring jobs.
+- **Observability:** OpenTelemetry-ready traces and metrics (`ActivitySource` and `Meter` named "Kairo"), and `KairoHealthCheck`.
+- **Dashboard:** `MapKairoDashboard()`, with job counts, the job list, job history, servers, recurring jobs and actions. Local requests only by default, no scripts, cross-site requests refused.
+- **Testing:** `KairoTestHost` runs jobs on a fake clock.
+- **Packages:** XML docs, SourceLink, symbol packages and tracked public APIs.

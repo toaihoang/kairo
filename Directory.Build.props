@@ -9,9 +9,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <!-- Needed for IDE0005 (unused usings) to run at build time. Missing XML docs are allowed until the docs phase. -->
+    <!-- Needed for IDE0005 (unused usings) to run at build time, and for the XML docs of the packages: every
+         public member of a package must have one (CS1591). Tests and samples turn CS1591 off. -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
 
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>

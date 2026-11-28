@@ -10,6 +10,9 @@ namespace Kairo;
 /// </remarks>
 public interface IJob
 {
+    /// <summary>Runs the job once. An exception fails the attempt: the job is retried while attempts remain, then dead-lettered.</summary>
+    /// <param name="context">This run: the job id, the attempt and more.</param>
+    /// <param name="cancellationToken">Cancelled when the job times out, when another worker took over its lease, or when the server stops waiting for it at shutdown.</param>
     Task ExecuteAsync(JobContext context, CancellationToken cancellationToken);
 }
 
@@ -19,5 +22,9 @@ public interface IJob
 /// <typeparam name="TPayload">The payload type. It must be serializable with System.Text.Json.</typeparam>
 public interface IJob<in TPayload>
 {
+    /// <summary>Runs the job once. An exception fails the attempt: the job is retried while attempts remain, then dead-lettered.</summary>
+    /// <param name="payload">The payload the job was created with.</param>
+    /// <param name="context">This run: the job id, the attempt and more.</param>
+    /// <param name="cancellationToken">Cancelled when the job times out, when another worker took over its lease, or when the server stops waiting for it at shutdown.</param>
     Task ExecuteAsync(TPayload payload, JobContext context, CancellationToken cancellationToken);
 }

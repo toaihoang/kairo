@@ -17,15 +17,19 @@ public sealed record RecurringJobRecord
     /// <summary>The time zone the cron expression is evaluated in; <see langword="null"/> means UTC.</summary>
     public string? TimeZoneId { get; init; }
 
+    /// <summary>The queue of the occurrence jobs; <see langword="null"/> uses the job's own queue.</summary>
     public string? Queue { get; init; }
 
+    /// <summary>The JSON payload of every occurrence, or <see langword="null"/>.</summary>
     public string? Payload { get; init; }
 
+    /// <summary>What happens to occurrences that were missed.</summary>
     public Misfire Misfire { get; init; }
 
     /// <summary>When true, an occurrence is skipped while the previous one has not finished.</summary>
     public bool PreventOverlap { get; init; }
 
+    /// <summary>True while no occurrences are created.</summary>
     public bool IsPaused { get; init; }
 
     /// <summary>The next planned occurrence; <see langword="null"/> when the schedule never fires again.</summary>
@@ -34,5 +38,6 @@ public sealed record RecurringJobRecord
     /// <summary>The id of the job created for the latest occurrence.</summary>
     public string? LastJobId { get; init; }
 
+    /// <summary>When the record last changed.</summary>
     public required DateTimeOffset UpdatedAt { get; init; }
 }

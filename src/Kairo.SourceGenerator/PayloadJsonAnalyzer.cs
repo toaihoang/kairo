@@ -21,9 +21,11 @@ public sealed class PayloadJsonAnalyzer : DiagnosticAnalyzer
     private const string JsonContextName = "System.Text.Json.Serialization.JsonSerializerContext";
     private const string JsonSerializableAttributeName = "System.Text.Json.Serialization.JsonSerializableAttribute";
 
+    /// <inheritdoc/>
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(KairoDiagnostics.PayloadWithoutJsonMetadata);
 
+    /// <inheritdoc/>
     public override void Initialize(AnalysisContext context)
     {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);

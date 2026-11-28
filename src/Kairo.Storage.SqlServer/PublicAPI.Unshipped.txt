@@ -1,0 +1,41 @@
+#nullable enable
+const Kairo.Storage.SqlServer.SqlServerStorageOptions.DefaultSchema = "kairo" -> string!
+const Kairo.Storage.SqlServer.SqlServerStorageOptions.MaxSchemaLength = 128 -> int
+Kairo.SqlServerKairoBuilderExtensions
+Kairo.Storage.SqlServer.KairoSqlServer
+Kairo.Storage.SqlServer.SqlServerJobStorage
+Kairo.Storage.SqlServer.SqlServerJobStorage.AcquireAsync(Kairo.Storage.AcquireRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.CountJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobCount!>!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.CreateAsync(Kairo.Storage.JobRecord! job, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.DeleteFinishedJobsAsync(Kairo.JobState state, System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.Dispose() -> void
+Kairo.Storage.SqlServer.SqlServerJobStorage.GetAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.JobRecord?>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.GetHistoryAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobHistoryEntry!>!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.GetLockOwnerAsync(string! name, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.GetRecurringAsync(string! name, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.RecurringJobRecord?>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.GetRecurringJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.RecurringJobRecord!>!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.GetServersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.ServerRecord!>!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.HeartbeatAsync(Kairo.Storage.ServerRecord! server, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.SqlServer.SqlServerJobStorage.ListJobsAsync(Kairo.Storage.JobQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.ReleaseLockAsync(string! name, string! owner, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.SqlServer.SqlServerJobStorage.RemoveDeadServersAsync(System.DateTimeOffset heartbeatBefore, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.DeadServerCleanup!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.RemoveServerAsync(string! serverId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.SqlServer.SqlServerJobStorage.RenewLeasesAsync(string! owner, System.Collections.Generic.IReadOnlyCollection<string!>! jobIds, System.DateTimeOffset leaseExpiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyCollection<string!>!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.RequeueAsync(string! jobId, System.DateTimeOffset now, string! reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.SaveRecurringAsync(Kairo.Storage.RecurringJobRecord! record, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.SqlServer.SqlServerJobStorage.SetRecurringPausedAsync(string! name, bool isPaused, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.SqlServerJobStorage(Kairo.Storage.SqlServer.SqlServerStorageOptions! options) -> void
+Kairo.Storage.SqlServer.SqlServerJobStorage.TransitionAsync(Kairo.Storage.JobTransition! transition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.TryAcquireLockAsync(string! name, string! owner, System.DateTimeOffset now, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.TryAdvanceRecurringAsync(Kairo.Storage.RecurringAdvance! advance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.SqlServer.SqlServerStorageOptions
+Kairo.Storage.SqlServer.SqlServerStorageOptions.AutoMigrate.get -> bool
+Kairo.Storage.SqlServer.SqlServerStorageOptions.AutoMigrate.set -> void
+Kairo.Storage.SqlServer.SqlServerStorageOptions.ConnectionString.get -> string?
+Kairo.Storage.SqlServer.SqlServerStorageOptions.ConnectionString.set -> void
+Kairo.Storage.SqlServer.SqlServerStorageOptions.Schema.get -> string!
+Kairo.Storage.SqlServer.SqlServerStorageOptions.Schema.set -> void
+Kairo.Storage.SqlServer.SqlServerStorageOptions.SqlServerStorageOptions() -> void
+static Kairo.SqlServerKairoBuilderExtensions.UseSqlServerStorage(this Kairo.KairoBuilder! builder, string! connectionString, System.Action<Kairo.Storage.SqlServer.SqlServerStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
+static Kairo.Storage.SqlServer.KairoSqlServer.EnlistTransaction(Microsoft.Data.SqlClient.SqlTransaction! transaction) -> System.IDisposable!
+static Kairo.Storage.SqlServer.KairoSqlServer.GenerateMigrationScript(string! schema = "kairo", int fromVersion = 0) -> string!

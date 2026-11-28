@@ -1,0 +1,68 @@
+#nullable enable
+Kairo.ContinueWhen
+Kairo.ContinueWhen.DeadLettered = 1 -> Kairo.ContinueWhen
+Kairo.ContinueWhen.Finished = 2 -> Kairo.ContinueWhen
+Kairo.ContinueWhen.Succeeded = 0 -> Kairo.ContinueWhen
+Kairo.EnqueueOptions
+Kairo.EnqueueOptions.EnqueueOptions() -> void
+Kairo.EnqueueOptions.IdempotencyKey.get -> string?
+Kairo.EnqueueOptions.IdempotencyKey.init -> void
+Kairo.EnqueueOptions.Queue.get -> string?
+Kairo.EnqueueOptions.Queue.init -> void
+Kairo.IJob
+Kairo.IJob.ExecuteAsync(Kairo.JobContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.IJob<TPayload>
+Kairo.IJob<TPayload>.ExecuteAsync(TPayload payload, Kairo.JobContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.IJobClient
+Kairo.IJobClient.ContinueWithAsync<TJob, TPayload>(string! parentJobId, TPayload payload, Kairo.ContinueWhen continueWhen = Kairo.ContinueWhen.Succeeded, Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.ContinueWithAsync<TJob>(string! parentJobId, Kairo.ContinueWhen continueWhen = Kairo.ContinueWhen.Succeeded, Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.EnqueueAsync<TJob, TPayload>(TPayload payload, Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.EnqueueAsync<TJob>(Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.PauseRecurringJobAsync(string! name, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Kairo.IJobClient.RequeueAsync(string! jobId, string? reason = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Kairo.IJobClient.ResumeRecurringJobAsync(string! name, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Kairo.IJobClient.ScheduleAsync<TJob, TPayload>(TPayload payload, System.DateTimeOffset runAt, Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.ScheduleAsync<TJob, TPayload>(TPayload payload, System.TimeSpan delay, Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.ScheduleAsync<TJob>(System.DateTimeOffset runAt, Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.ScheduleAsync<TJob>(System.TimeSpan delay, Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.TriggerRecurringJobAsync(string! name, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.JobAttribute
+Kairo.JobAttribute.JobAttribute() -> void
+Kairo.JobAttribute.JobAttribute(string! name) -> void
+Kairo.JobAttribute.MaxAttempts.get -> int
+Kairo.JobAttribute.MaxAttempts.set -> void
+Kairo.JobAttribute.Name.get -> string?
+Kairo.JobAttribute.Queue.get -> string?
+Kairo.JobAttribute.Queue.set -> void
+Kairo.JobAttribute.TimeoutSeconds.get -> int
+Kairo.JobAttribute.TimeoutSeconds.set -> void
+Kairo.JobContext
+Kairo.JobContext.Attempt.get -> int
+Kairo.JobContext.Attempt.init -> void
+Kairo.JobContext.IsLastAttempt.get -> bool
+Kairo.JobContext.JobContext() -> void
+Kairo.JobContext.JobId.get -> string!
+Kairo.JobContext.JobId.init -> void
+Kairo.JobContext.JobName.get -> string!
+Kairo.JobContext.JobName.init -> void
+Kairo.JobContext.MaxAttempts.get -> int
+Kairo.JobContext.MaxAttempts.init -> void
+Kairo.JobContext.ParentJobId.get -> string?
+Kairo.JobContext.ParentJobId.init -> void
+Kairo.JobContext.Queue.get -> string!
+Kairo.JobContext.Queue.init -> void
+Kairo.JobContext.RecurringJobName.get -> string?
+Kairo.JobContext.RecurringJobName.init -> void
+Kairo.JobContext.ScheduledAt.get -> System.DateTimeOffset
+Kairo.JobContext.ScheduledAt.init -> void
+Kairo.JobState
+Kairo.JobState.Awaiting = 6 -> Kairo.JobState
+Kairo.JobState.Cancelled = 5 -> Kairo.JobState
+Kairo.JobState.DeadLettered = 4 -> Kairo.JobState
+Kairo.JobState.Enqueued = 1 -> Kairo.JobState
+Kairo.JobState.Processing = 2 -> Kairo.JobState
+Kairo.JobState.Scheduled = 0 -> Kairo.JobState
+Kairo.JobState.Succeeded = 3 -> Kairo.JobState
+Kairo.JobStateExtensions
+static Kairo.JobStateExtensions.IsTerminal(this Kairo.JobState state) -> bool
+static Kairo.JobStateExtensions.IsWaiting(this Kairo.JobState state) -> bool

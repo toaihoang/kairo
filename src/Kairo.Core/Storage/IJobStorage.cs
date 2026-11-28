@@ -55,13 +55,16 @@ public interface IJobStorage
     /// </remarks>
     Task<bool> TransitionAsync(JobTransition transition, CancellationToken cancellationToken);
 
+    /// <summary>Returns the job with this id, or <see langword="null"/> when there is none.</summary>
     Task<JobRecord?> GetAsync(string jobId, CancellationToken cancellationToken);
 
     /// <summary>Returns the state changes of a job, oldest first.</summary>
     Task<IReadOnlyList<JobHistoryEntry>> GetHistoryAsync(string jobId, CancellationToken cancellationToken);
 
+    /// <summary>Returns the recurring job with this name, or <see langword="null"/> when there is none.</summary>
     Task<RecurringJobRecord?> GetRecurringAsync(string name, CancellationToken cancellationToken);
 
+    /// <summary>Returns every stored recurring job, of every application on the storage.</summary>
     Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken cancellationToken);
 
     /// <summary>Inserts or replaces a recurring job, matched by <see cref="RecurringJobRecord.Name"/>.</summary>

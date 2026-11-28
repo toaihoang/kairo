@@ -8,4 +8,40 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
+  <!-- Version: 0.1.0 when CI packs a release tag; local packs are "-dev", other CI builds "-ci.N" (set by CI). -->
+  <PropertyGroup>
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionSuffix Condition="'$(VersionSuffix)' == '' and '$(CI)' != 'true'">dev</VersionSuffix>
+  </PropertyGroup>
+
+  <!-- NuGet metadata, SourceLink (built into the .NET SDK) and symbol packages. -->
+  <PropertyGroup>
+    <PackageProjectUrl>https://github.com/toaihoang/kairo</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/toaihoang/kairo.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <!-- Checks each package when it is packed: frameworks, assets and, once a version ships, API compatibility. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)..\README.md" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
+  <!--
+    Public API tracking: every public member of a package is listed in PublicAPI.Shipped.txt (released) or
+    PublicAPI.Unshipped.txt (not released yet). Adding, changing or removing one without updating the files
+    fails the build (RS0016, RS0017), so API changes are always deliberate and visible in reviews.
+    The source generator is left out: it is loaded by the compiler, not called by apps.
+  -->
+  <ItemGroup Condition="'$(IsRoslynComponent)' != 'true'">
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
 </Project>

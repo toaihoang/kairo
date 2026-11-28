@@ -21,7 +21,9 @@ public sealed record ServerRecord
     /// <summary>The number of workers over all queues.</summary>
     public required int WorkerCount { get; init; }
 
+    /// <summary>When the server started.</summary>
     public required DateTimeOffset StartedAt { get; init; }
 
+    /// <summary>When the server last sent a heartbeat.</summary>
     public required DateTimeOffset HeartbeatAt { get; init; }
 }

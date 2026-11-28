@@ -39,6 +39,7 @@ public sealed class KairoHealthCheck : IHealthCheck
         _timeProvider = timeProvider;
     }
 
+    /// <inheritdoc/>
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);

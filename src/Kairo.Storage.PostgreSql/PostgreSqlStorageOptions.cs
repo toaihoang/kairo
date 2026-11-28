@@ -3,8 +3,10 @@ using Npgsql;
 
 namespace Kairo.Storage.PostgreSql;
 
+/// <summary>Settings of the PostgreSQL storage.</summary>
 public sealed partial class PostgreSqlStorageOptions
 {
+    /// <summary>The schema used unless <see cref="Schema"/> is set: "kairo".</summary>
     public const string DefaultSchema = "kairo";
 
     /// <summary>

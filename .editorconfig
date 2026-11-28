@@ -208,6 +208,12 @@ dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 dotnet_naming_style.type_parameter_style.required_prefix = T
 dotnet_naming_style.type_parameter_style.capitalization = pascal_case
 
+#### Public API tracking (PublicAPI.*.txt) ####
+
+# RS0026: the IJobClient overloads differ in generic arity (EnqueueAsync<TJob> and EnqueueAsync<TJob, TPayload>),
+# so a call can never match both, whatever optional parameters are added later. The analyzer cannot tell.
+dotnet_diagnostic.RS0026.severity = none
+
 #### Test projects, and the shared storage conformance tests ####
 
 [{tests/**.cs,src/Kairo.Storage.Testing/**.cs}]

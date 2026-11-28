@@ -4,6 +4,8 @@
     <!-- A test library for storage providers; xUnit is not trimmable, and this never ships inside an app. -->
     <IsAotCompatible>false</IsAotCompatible>
     <Description>Conformance tests that every Kairo storage provider must pass.</Description>
+    <!-- Every member is a test, and its name says what it checks. -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

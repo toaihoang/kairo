@@ -10,6 +10,7 @@ public sealed record JobError(string Type, string Message, string? Details)
 {
     private const int MaxDetailsLength = 8000;
 
+    /// <summary>Captures an exception: its type name, its message, and its full text with inner exceptions and stack traces, cut to 8,000 characters.</summary>
     public static JobError FromException(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);

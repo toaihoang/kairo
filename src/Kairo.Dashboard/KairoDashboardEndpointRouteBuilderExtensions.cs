@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Microsoft.AspNetCore.Builder;
 
+/// <summary>Maps the Kairo dashboard into an ASP.NET Core app.</summary>
 public static class KairoDashboardEndpointRouteBuilderExtensions
 {
     /// <summary>

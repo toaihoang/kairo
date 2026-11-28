@@ -1,0 +1,67 @@
+#nullable enable
+abstract Kairo.Storage.Testing.JobStorageConformanceTests.CreateStorageAsync() -> System.Threading.Tasks.Task<Kairo.Storage.IJobStorage!>!
+Kairo.Storage.Testing.JobStorageConformanceTests
+Kairo.Storage.Testing.JobStorageConformanceTests.Acquire_FromManyWorkersAtOnce_GivesEachJobToOneOwner() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Acquire_ScheduledJob_OnceItIsDue() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Acquire_SkipsFutureJobs_AndOtherQueues() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Acquire_TakesDueJobs_OldestFirst_UpToMaxCount() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.CancelledContinuation_ResolvesItsOwnContinuations_AsACancelledParent() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.ContinuationOfAContinuation_WaitsUntilItsOwnParentRan() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Continuations_CreatedWhileTheirParentFinishes_AreNeverLeftAwaiting() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Continuation_FollowsItsCondition_WhenTheParentFinishes(Kairo.ContinueWhen continueWhen, Kairo.JobState parentOutcome, Kairo.JobState expected) -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Continuation_IsNotReleased_WhenTheParentIsOnlyRetried() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Continuation_OfAFinishedParent_IsResolvedWhenItIsCreated() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Continuation_OfAMissingParent_Throws_AndStoresNothing() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Continuation_WaitsForItsParent_AndIsEnqueuedWhenTheParentSucceeds() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Continuation_WithAnExistingIdempotencyKey_ReturnsTheExistingId() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.CountJobs_CountsEveryQueueAndState() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Create_AwaitingWithoutAParent_OrAParentWithoutAwaiting_Throws() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Create_InAStateOtherThanScheduledOrEnqueued_Throws() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Create_RecordsTheFirstHistoryEntry() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Create_ThenGet_ReturnsEveryField() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Create_WithAnExistingIdempotencyKey_ReturnsTheExistingId() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.DeleteFinishedJobs_DeletesTheOldestJobsOfTheStateBeforeTheCutoff_UpToTheMaximum() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.DeleteFinishedJobs_FreesTheIdempotencyKey() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.DeleteFinishedJobs_OfAStateThatIsNotFinished_OrWithoutAMaximum_Throws() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.ExpiredLease_IsRecoveredByAnotherOwner_AndTheOldOwnerLosesTheJob() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.GetLockOwner_ReturnsTheOwnerUntilTheLockExpires() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Get_UnknownJob_ReturnsNull() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Heartbeat_ThenGetServers_ReturnsEveryField_AndHeartbeatReplaces() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.JobStorageConformanceTests() -> void
+Kairo.Storage.Testing.JobStorageConformanceTests.ListJobs_FiltersByStateQueueAndParent() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.ListJobs_ReturnsTheNewestFirst_OnePageAtATime() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.ListJobs_WithAnOutOfRangePage_Throws(int offset, int limit) -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Lock_FromManyOwnersAtOnce_GoesToExactlyOne() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Lock_IsHeldByOneOwner_UntilItExpires_AndItsOwnerCanExtendIt() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Lock_WithAnotherName_IsIndependent() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.RecurringJob_SaveThenGet_ReturnsEveryField_AndSaveReplaces() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.ReleasedLock_CanBeTakenAtOnce_ButOnlyItsOwnerCanReleaseIt() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.RemoveDeadServers_DoesNotCountLeasesThatAlreadyExpired() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.RemoveDeadServers_RemovesStaleServers_AndReleasesTheirJobsAtOnce() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.RemoveDeadServers_WithoutDeadServers_ChangesNothing() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.RemoveServer_RemovesOnlyThatServer() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.RenewedLease_IsNotRecovered() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Requeue_OfAJobInAnotherState_OrMissing_ChangesNothing() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Requeue_RunsAFailedOrCancelledJobAgain_FromItsFirstAttempt(Kairo.JobState finishedState) -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Retry_StoresTheError_AndTheJobBecomesDueLater() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.SetRecurringPaused_ChangesOnlyThePauseAndTheUpdateTime() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Succeeded_ClearsTheLease_AndSetsCompletedAt() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.TransitionWithoutAnError_KeepsThePreviousError() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Transition_OfAJobThatIsNotProcessing_ReturnsFalse() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Transition_ToProcessing_Throws() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.TryAdvanceRecurring_CreatesTheJobs_AndFailsForASecondSchedulerWithTheSameValue() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.TryAdvanceRecurring_ToNoNextRun_AndWithoutJobs() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.TryAdvanceRecurring_WithAnExistingOccurrenceKey_DoesNotCreateItAgain() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.UndoAttempt_GivesTheJobBack_WithoutCountingTheAttempt() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.UnexpiredLease_IsNotTakenByAnotherOwner() -> System.Threading.Tasks.Task!
+static Kairo.Storage.Testing.JobStorageConformanceTests.FinishAsync(Kairo.Storage.IJobStorage! storage, string! jobId, Kairo.JobState state, System.DateTimeOffset at) -> System.Threading.Tasks.Task!
+static Kairo.Storage.Testing.JobStorageConformanceTests.GetRequiredAsync(Kairo.Storage.IJobStorage! storage, string! jobId) -> System.Threading.Tasks.Task<Kairo.Storage.JobRecord!>!
+static Kairo.Storage.Testing.JobStorageConformanceTests.NewContinuation(string! id, string! parentJobId, Kairo.ContinueWhen continueWhen) -> Kairo.Storage.JobRecord!
+static Kairo.Storage.Testing.JobStorageConformanceTests.NewJob(string! id, System.DateTimeOffset dueAt, Kairo.JobState state = Kairo.JobState.Enqueued, string! queue = "default") -> Kairo.Storage.JobRecord!
+static Kairo.Storage.Testing.JobStorageConformanceTests.NewRecurringJob(string! name, System.DateTimeOffset nextRunAt) -> Kairo.Storage.RecurringJobRecord!
+static Kairo.Storage.Testing.JobStorageConformanceTests.NewServer(string! id, System.DateTimeOffset heartbeatAt) -> Kairo.Storage.ServerRecord!
+static Kairo.Storage.Testing.JobStorageConformanceTests.OwnQueueJob(string! id) -> Kairo.Storage.JobRecord!
+static Kairo.Storage.Testing.JobStorageConformanceTests.Request(string! owner, int maxCount = 10, System.DateTimeOffset? now = null, string! queue = "default") -> Kairo.Storage.AcquireRequest!
+static Kairo.Storage.Testing.JobStorageConformanceTests.Succeeded(string! jobId, string! owner, System.DateTimeOffset now) -> Kairo.Storage.JobTransition!
+static readonly Kairo.Storage.Testing.JobStorageConformanceTests.Lease -> System.TimeSpan
+static readonly Kairo.Storage.Testing.JobStorageConformanceTests.Now -> System.DateTimeOffset

@@ -1,0 +1,28 @@
+#nullable enable
+Kairo.InMemoryKairoBuilderExtensions
+Kairo.Storage.InMemory.InMemoryJobStorage
+Kairo.Storage.InMemory.InMemoryJobStorage.AcquireAsync(Kairo.Storage.AcquireRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.InMemory.InMemoryJobStorage.CountJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobCount!>!>!
+Kairo.Storage.InMemory.InMemoryJobStorage.CreateAsync(Kairo.Storage.JobRecord! job, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Kairo.Storage.InMemory.InMemoryJobStorage.DeleteFinishedJobsAsync(Kairo.JobState state, System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.InMemory.InMemoryJobStorage.GetAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.JobRecord?>!
+Kairo.Storage.InMemory.InMemoryJobStorage.GetHistoryAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobHistoryEntry!>!>!
+Kairo.Storage.InMemory.InMemoryJobStorage.GetLockOwnerAsync(string! name, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
+Kairo.Storage.InMemory.InMemoryJobStorage.GetRecurringAsync(string! name, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.RecurringJobRecord?>!
+Kairo.Storage.InMemory.InMemoryJobStorage.GetRecurringJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.RecurringJobRecord!>!>!
+Kairo.Storage.InMemory.InMemoryJobStorage.GetServersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.ServerRecord!>!>!
+Kairo.Storage.InMemory.InMemoryJobStorage.HeartbeatAsync(Kairo.Storage.ServerRecord! server, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.InMemory.InMemoryJobStorage.InMemoryJobStorage() -> void
+Kairo.Storage.InMemory.InMemoryJobStorage.ListJobsAsync(Kairo.Storage.JobQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.InMemory.InMemoryJobStorage.ReleaseLockAsync(string! name, string! owner, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.InMemory.InMemoryJobStorage.RemoveDeadServersAsync(System.DateTimeOffset heartbeatBefore, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.DeadServerCleanup!>!
+Kairo.Storage.InMemory.InMemoryJobStorage.RemoveServerAsync(string! serverId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.InMemory.InMemoryJobStorage.RenewLeasesAsync(string! owner, System.Collections.Generic.IReadOnlyCollection<string!>! jobIds, System.DateTimeOffset leaseExpiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyCollection<string!>!>!
+Kairo.Storage.InMemory.InMemoryJobStorage.RequeueAsync(string! jobId, System.DateTimeOffset now, string! reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.InMemory.InMemoryJobStorage.SaveRecurringAsync(Kairo.Storage.RecurringJobRecord! record, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.InMemory.InMemoryJobStorage.SetRecurringPausedAsync(string! name, bool isPaused, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.InMemory.InMemoryJobStorage.TransitionAsync(Kairo.Storage.JobTransition! transition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.InMemory.InMemoryJobStorage.TryAcquireLockAsync(string! name, string! owner, System.DateTimeOffset now, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.InMemory.InMemoryJobStorage.TryAdvanceRecurringAsync(Kairo.Storage.RecurringAdvance! advance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+static Kairo.InMemoryKairoBuilderExtensions.UseInMemoryStorage(this Kairo.KairoBuilder! builder) -> Kairo.KairoBuilder!
+static Kairo.InMemoryKairoBuilderExtensions.UseInMemoryStorage(this Kairo.KairoBuilder! builder, Kairo.Storage.InMemory.InMemoryJobStorage! storage) -> Kairo.KairoBuilder!

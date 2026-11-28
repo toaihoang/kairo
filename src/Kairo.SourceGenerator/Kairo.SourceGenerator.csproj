@@ -17,6 +17,8 @@
     <!-- Shipped in the analyzers folder of the package, not as a library reference. -->
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <DevelopmentDependency>true</DevelopmentDependency>
+    <!-- The DLL ships in analyzers/, not lib/, so a symbol package would be empty (NU5017). -->
+    <IncludeSymbols>false</IncludeSymbols>
     <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>
 

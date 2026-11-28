@@ -1,0 +1,46 @@
+#nullable enable
+const Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.DefaultSchema = "kairo" -> string!
+const Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.MaxSchemaLength = 57 -> int
+Kairo.PostgreSqlKairoBuilderExtensions
+Kairo.Storage.PostgreSql.KairoPostgreSql
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.AcquireAsync(Kairo.Storage.AcquireRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.CountJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobCount!>!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.CreateAsync(Kairo.Storage.JobRecord! job, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.DeleteFinishedJobsAsync(Kairo.JobState state, System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.GetAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.JobRecord?>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.GetHistoryAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobHistoryEntry!>!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.GetLockOwnerAsync(string! name, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.GetRecurringAsync(string! name, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.RecurringJobRecord?>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.GetRecurringJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.RecurringJobRecord!>!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.GetServersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.ServerRecord!>!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.HeartbeatAsync(Kairo.Storage.ServerRecord! server, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.ListJobsAsync(Kairo.Storage.JobQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.PostgreSqlJobStorage(Kairo.Storage.PostgreSql.PostgreSqlStorageOptions! options) -> void
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.ReleaseLockAsync(string! name, string! owner, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.RemoveDeadServersAsync(System.DateTimeOffset heartbeatBefore, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.DeadServerCleanup!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.RemoveServerAsync(string! serverId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.RenewLeasesAsync(string! owner, System.Collections.Generic.IReadOnlyCollection<string!>! jobIds, System.DateTimeOffset leaseExpiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyCollection<string!>!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.RequeueAsync(string! jobId, System.DateTimeOffset now, string! reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.SaveRecurringAsync(Kairo.Storage.RecurringJobRecord! record, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.SetRecurringPausedAsync(string! name, bool isPaused, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.TransitionAsync(Kairo.Storage.JobTransition! transition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.TryAcquireLockAsync(string! name, string! owner, System.DateTimeOffset now, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.TryAdvanceRecurringAsync(Kairo.Storage.RecurringAdvance! advance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.AutoMigrate.get -> bool
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.AutoMigrate.set -> void
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.ConnectionString.get -> string?
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.ConnectionString.set -> void
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.DataSource.get -> Npgsql.NpgsqlDataSource?
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.DataSource.set -> void
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.PostgreSqlStorageOptions() -> void
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.Schema.get -> string!
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.Schema.set -> void
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.UseNotifications.get -> bool
+Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.UseNotifications.set -> void
+static Kairo.PostgreSqlKairoBuilderExtensions.UsePostgreSqlStorage(this Kairo.KairoBuilder! builder, Npgsql.NpgsqlDataSource! dataSource, System.Action<Kairo.Storage.PostgreSql.PostgreSqlStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
+static Kairo.PostgreSqlKairoBuilderExtensions.UsePostgreSqlStorage(this Kairo.KairoBuilder! builder, string! connectionString, System.Action<Kairo.Storage.PostgreSql.PostgreSqlStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
+static Kairo.Storage.PostgreSql.KairoPostgreSql.EnlistTransaction(Npgsql.NpgsqlTransaction! transaction) -> System.IDisposable!
+static Kairo.Storage.PostgreSql.KairoPostgreSql.GenerateMigrationScript(string! schema = "kairo", int fromVersion = 0) -> string!

@@ -6,8 +6,10 @@ namespace Kairo;
 /// </summary>
 public sealed class KairoOptions
 {
+    /// <summary>The usual configuration section of these options: "Kairo".</summary>
     public const string SectionName = "Kairo";
 
+    /// <summary>The queue of jobs whose registration and <see cref="EnqueueOptions.Queue"/> name no other.</summary>
     public const string DefaultQueue = "default";
 
     /// <summary>The name of this server in leases and history. Defaults to machine name and process id.</summary>
@@ -84,6 +86,7 @@ public sealed class KairoOptions
     }
 }
 
+/// <summary>Settings of one queue, in <see cref="KairoOptions.Queues"/>.</summary>
 public sealed class QueueOptions
 {
     /// <summary>The number of jobs from this queue that run at the same time on this server.</summary>

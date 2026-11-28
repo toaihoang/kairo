@@ -50,10 +50,13 @@ public sealed class KairoTestHost : IAsyncDisposable
     /// <summary>The clock seen by Kairo and by jobs that inject <see cref="TimeProvider"/>.</summary>
     public FakeTimeProvider Time { get; }
 
+    /// <summary>The services of the host, with the jobs and services that the test registered.</summary>
     public IServiceProvider Services => _services;
 
+    /// <summary>Creates jobs, as in an app.</summary>
     public IJobClient Client { get; }
 
+    /// <summary>The storage of the host: in memory, unless the test chose another one.</summary>
     public IJobStorage Storage { get; }
 
     /// <param name="configure">Registers jobs. In-memory storage is used unless another storage is set here.</param>
@@ -153,6 +156,7 @@ public sealed class KairoTestHost : IAsyncDisposable
         return job;
     }
 
+    /// <inheritdoc/>
     public ValueTask DisposeAsync() => _services.DisposeAsync();
 
     private async Task SyncRecurringJobsAsync(CancellationToken cancellationToken)

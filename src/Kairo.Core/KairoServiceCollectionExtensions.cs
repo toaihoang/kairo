@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
+/// <summary>Registers Kairo in a service collection.</summary>
 public static class KairoServiceCollectionExtensions
 {
     /// <summary>

@@ -13,6 +13,7 @@ public sealed class JobRegistrationGenerator : IIncrementalGenerator
 {
     private const string JobAttributeName = "Kairo.JobAttribute";
 
+    /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         // ForAttributeWithMetadataName only looks at classes with this attribute, which keeps the IDE fast.

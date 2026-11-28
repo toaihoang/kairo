@@ -5,6 +5,7 @@ using Npgsql;
 
 namespace Kairo;
 
+/// <summary>Registers the PostgreSQL storage.</summary>
 public static class PostgreSqlKairoBuilderExtensions
 {
     /// <summary>

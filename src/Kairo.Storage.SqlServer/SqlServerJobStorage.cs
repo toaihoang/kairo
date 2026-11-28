@@ -33,6 +33,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
     private readonly SemaphoreSlim _migrationLock = new SemaphoreSlim(1, 1);
     private volatile bool _schemaReady;
 
+    /// <summary>Creates the storage. It connects only when first used, and then creates or checks its tables.</summary>
     public SqlServerJobStorage(SqlServerStorageOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -45,6 +46,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
 
     internal string ConnectionString => _connectionString;
 
+    /// <inheritdoc/>
     public async Task<string> CreateAsync(JobRecord job, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(job);
@@ -62,6 +64,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         return await RunAsync((connection, transaction) => CreateInTransactionAsync(connection, transaction, job, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<JobRecord>> AcquireAsync(AcquireRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -81,6 +84,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyCollection<string>> RenewLeasesAsync(
         string owner,
         IReadOnlyCollection<string> jobIds,
@@ -105,6 +109,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
     public Task<bool> TransitionAsync(JobTransition transition, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transition);
@@ -132,6 +137,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public async Task<JobRecord?> GetAsync(string jobId, CancellationToken cancellationToken)
     {
         IReadOnlyList<JobRecord> jobs = await RunAsync(
@@ -151,6 +157,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         return jobs[0];
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<JobHistoryEntry>> GetHistoryAsync(string jobId, CancellationToken cancellationToken)
     {
         return RunAsync<IReadOnlyList<JobHistoryEntry>>(
@@ -171,6 +178,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public async Task<RecurringJobRecord?> GetRecurringAsync(string name, CancellationToken cancellationToken)
     {
         IReadOnlyList<RecurringJobRecord> records = await RunAsync(
@@ -190,6 +198,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         return records[0];
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken cancellationToken)
     {
         return RunAsync(
@@ -201,6 +210,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task SaveRecurringAsync(RecurringJobRecord record, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -227,6 +237,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<bool> TryAdvanceRecurringAsync(RecurringAdvance advance, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(advance);
@@ -274,6 +285,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<bool> TryAcquireLockAsync(string name, string owner, DateTimeOffset now, DateTimeOffset expiresAt, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -293,6 +305,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task ReleaseLockAsync(string name, string owner, CancellationToken cancellationToken)
     {
         return RunAsync(
@@ -306,6 +319,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<string?> GetLockOwnerAsync(string name, DateTimeOffset now, CancellationToken cancellationToken)
     {
         return RunAsync(
@@ -320,6 +334,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task HeartbeatAsync(ServerRecord server, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(server);
@@ -340,6 +355,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<ServerRecord>> GetServersAsync(CancellationToken cancellationToken)
     {
         return RunAsync<IReadOnlyList<ServerRecord>>(
@@ -359,6 +375,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task RemoveServerAsync(string serverId, CancellationToken cancellationToken)
     {
         return RunAsync(
@@ -371,6 +388,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<DeadServerCleanup> RemoveDeadServersAsync(DateTimeOffset heartbeatBefore, DateTimeOffset now, CancellationToken cancellationToken)
     {
         return RunAsync(
@@ -401,6 +419,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<JobCount>> CountJobsAsync(CancellationToken cancellationToken)
     {
         return RunAsync<IReadOnlyList<JobCount>>(
@@ -420,6 +439,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<JobRecord>> ListJobsAsync(JobQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -439,6 +459,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<int> DeleteFinishedJobsAsync(JobState state, DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
     {
         if (!state.IsTerminal())
@@ -461,6 +482,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<bool> RequeueAsync(string jobId, DateTimeOffset now, string reason, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reason);
@@ -478,6 +500,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public Task<bool> SetRecurringPausedAsync(string name, bool isPaused, DateTimeOffset now, CancellationToken cancellationToken)
     {
         return RunAsync(
@@ -493,6 +516,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             cancellationToken);
     }
 
+    /// <inheritdoc/>
     public void Dispose()
     {
         _migrationLock.Dispose();

@@ -21,6 +21,7 @@ public sealed class KairoBuilder
         Services = services;
     }
 
+    /// <summary>The services Kairo registers into; storage and extension packages add theirs here.</summary>
     public IServiceCollection Services { get; }
 
     internal bool HasStorage { get; private set; }

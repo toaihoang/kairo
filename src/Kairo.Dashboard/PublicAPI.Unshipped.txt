@@ -1,0 +1,18 @@
+#nullable enable
+const Kairo.Dashboard.KairoDashboardOptions.MaxPageSize = 200 -> int
+Kairo.Dashboard.KairoDashboardOptions
+Kairo.Dashboard.KairoDashboardOptions.KairoDashboardOptions() -> void
+Kairo.Dashboard.KairoDashboardOptions.LocalRequestsOnly.get -> bool
+Kairo.Dashboard.KairoDashboardOptions.LocalRequestsOnly.set -> void
+Kairo.Dashboard.KairoDashboardOptions.PageSize.get -> int
+Kairo.Dashboard.KairoDashboardOptions.PageSize.set -> void
+Kairo.Dashboard.KairoDashboardOptions.ReadOnly.get -> bool
+Kairo.Dashboard.KairoDashboardOptions.ReadOnly.set -> void
+Kairo.Dashboard.KairoDashboardOptions.RefreshInterval.get -> System.TimeSpan
+Kairo.Dashboard.KairoDashboardOptions.RefreshInterval.set -> void
+Kairo.Dashboard.KairoDashboardOptions.ShowPayloads.get -> bool
+Kairo.Dashboard.KairoDashboardOptions.ShowPayloads.set -> void
+Kairo.Dashboard.KairoDashboardOptions.Title.get -> string!
+Kairo.Dashboard.KairoDashboardOptions.Title.set -> void
+Microsoft.AspNetCore.Builder.KairoDashboardEndpointRouteBuilderExtensions
+static Microsoft.AspNetCore.Builder.KairoDashboardEndpointRouteBuilderExtensions.MapKairoDashboard(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! routePrefix = "/kairo", System.Action<Kairo.Dashboard.KairoDashboardOptions!>? configure = null) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!

@@ -1,0 +1,403 @@
+#nullable enable
+abstract Kairo.Backoff.GetDelay(int failedAttempt) -> System.TimeSpan
+const Kairo.KairoDiagnostics.ActivitySourceName = "Kairo" -> string!
+const Kairo.KairoDiagnostics.MeterName = "Kairo" -> string!
+const Kairo.KairoOptions.DefaultQueue = "default" -> string!
+const Kairo.KairoOptions.SectionName = "Kairo" -> string!
+const Kairo.Storage.JobQuery.MaxLimit = 500 -> int
+Kairo.Backoff
+Kairo.Backoff.Backoff() -> void
+Kairo.JobOptions
+Kairo.JobOptions.Backoff.get -> Kairo.Backoff!
+Kairo.JobOptions.Backoff.set -> void
+Kairo.JobOptions.JobOptions() -> void
+Kairo.JobOptions.MaxAttempts.get -> int?
+Kairo.JobOptions.MaxAttempts.set -> void
+Kairo.JobOptions.Queue.get -> string?
+Kairo.JobOptions.Queue.set -> void
+Kairo.JobOptions.RetryWhen.get -> System.Func<System.Exception!, bool>?
+Kairo.JobOptions.RetryWhen.set -> void
+Kairo.JobOptions.Timeout.get -> System.TimeSpan?
+Kairo.JobOptions.Timeout.set -> void
+Kairo.KairoBuilder
+Kairo.KairoBuilder.AddJob<TJob, TPayload>(string! name, System.Func<System.IServiceProvider!, TJob!>! factory, System.Action<Kairo.JobOptions!>? configure = null) -> Kairo.KairoBuilder!
+Kairo.KairoBuilder.AddJob<TJob, TPayload>(string? name = null, System.Action<Kairo.JobOptions!>? configure = null) -> Kairo.KairoBuilder!
+Kairo.KairoBuilder.AddJob<TJob>(string! name, System.Func<System.IServiceProvider!, TJob!>! factory, System.Action<Kairo.JobOptions!>? configure = null) -> Kairo.KairoBuilder!
+Kairo.KairoBuilder.AddJob<TJob>(string? name = null, System.Action<Kairo.JobOptions!>? configure = null) -> Kairo.KairoBuilder!
+Kairo.KairoBuilder.AddJsonTypeInfoResolver(System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver! resolver) -> Kairo.KairoBuilder!
+Kairo.KairoBuilder.AddRecurringJob<TJob, TPayload>(string! name, TPayload payload, System.Action<Kairo.RecurringSchedule!>! schedule) -> Kairo.KairoBuilder!
+Kairo.KairoBuilder.AddRecurringJob<TJob>(string! name, System.Action<Kairo.RecurringSchedule!>! schedule) -> Kairo.KairoBuilder!
+Kairo.KairoBuilder.Configure(System.Action<Kairo.KairoOptions!>! configure) -> Kairo.KairoBuilder!
+Kairo.KairoBuilder.Services.get -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Kairo.KairoBuilder.UseStorage(System.Func<System.IServiceProvider!, Kairo.Storage.IJobStorage!>! factory) -> Kairo.KairoBuilder!
+Kairo.KairoDiagnostics
+Kairo.KairoHealthCheck
+Kairo.KairoHealthCheck.CheckHealthAsync(Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult>!
+Kairo.KairoOptions
+Kairo.KairoOptions.ApplicationName.get -> string?
+Kairo.KairoOptions.ApplicationName.set -> void
+Kairo.KairoOptions.CancelledJobRetention.get -> System.TimeSpan?
+Kairo.KairoOptions.CancelledJobRetention.set -> void
+Kairo.KairoOptions.CleanupInterval.get -> System.TimeSpan
+Kairo.KairoOptions.CleanupInterval.set -> void
+Kairo.KairoOptions.DeadLetteredJobRetention.get -> System.TimeSpan?
+Kairo.KairoOptions.DeadLetteredJobRetention.set -> void
+Kairo.KairoOptions.DefaultMaxAttempts.get -> int
+Kairo.KairoOptions.DefaultMaxAttempts.set -> void
+Kairo.KairoOptions.HeartbeatInterval.get -> System.TimeSpan
+Kairo.KairoOptions.HeartbeatInterval.set -> void
+Kairo.KairoOptions.KairoOptions() -> void
+Kairo.KairoOptions.LeaseDuration.get -> System.TimeSpan
+Kairo.KairoOptions.LeaseDuration.set -> void
+Kairo.KairoOptions.MisfireThreshold.get -> System.TimeSpan
+Kairo.KairoOptions.MisfireThreshold.set -> void
+Kairo.KairoOptions.PollInterval.get -> System.TimeSpan
+Kairo.KairoOptions.PollInterval.set -> void
+Kairo.KairoOptions.Queues.get -> System.Collections.Generic.Dictionary<string!, Kairo.QueueOptions!>!
+Kairo.KairoOptions.Queues.set -> void
+Kairo.KairoOptions.RecurringPollInterval.get -> System.TimeSpan
+Kairo.KairoOptions.RecurringPollInterval.set -> void
+Kairo.KairoOptions.ServerName.get -> string!
+Kairo.KairoOptions.ServerName.set -> void
+Kairo.KairoOptions.ServerTimeout.get -> System.TimeSpan
+Kairo.KairoOptions.ServerTimeout.set -> void
+Kairo.KairoOptions.ShutdownTimeout.get -> System.TimeSpan
+Kairo.KairoOptions.ShutdownTimeout.set -> void
+Kairo.KairoOptions.SucceededJobRetention.get -> System.TimeSpan?
+Kairo.KairoOptions.SucceededJobRetention.set -> void
+Kairo.Misfire
+Kairo.Misfire.FireAll = 1 -> Kairo.Misfire
+Kairo.Misfire.FireOnce = 0 -> Kairo.Misfire
+Kairo.Misfire.Skip = 2 -> Kairo.Misfire
+Kairo.QueueOptions
+Kairo.QueueOptions.QueueOptions() -> void
+Kairo.QueueOptions.WorkerCount.get -> int
+Kairo.QueueOptions.WorkerCount.set -> void
+Kairo.RecurringSchedule
+Kairo.RecurringSchedule.Cron(string! expression) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.Daily() -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.DailyAt(int hour, int minute = 0) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.EveryMinute() -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.EveryMinutes(int minutes) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.EverySeconds(int seconds) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.Hourly() -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.HourlyAt(int minute) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.InTimeZone(string! timeZoneId) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.InTimeZone(System.TimeZoneInfo! timeZone) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.Monthly(int day, int hour = 0, int minute = 0) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.OnMisfire(Kairo.Misfire misfire) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.OnQueue(string! queue) -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.PreventOverlap() -> Kairo.RecurringSchedule!
+Kairo.RecurringSchedule.RecurringSchedule() -> void
+Kairo.RecurringSchedule.Weekly(System.DayOfWeek day, int hour = 0, int minute = 0) -> Kairo.RecurringSchedule!
+Kairo.Storage.AcquireRequest
+Kairo.Storage.AcquireRequest.<Clone>$() -> Kairo.Storage.AcquireRequest!
+Kairo.Storage.AcquireRequest.AcquireRequest(System.Collections.Generic.IReadOnlyList<string!>! Queues, int MaxCount, string! Owner, System.DateTimeOffset Now, System.TimeSpan LeaseDuration) -> void
+Kairo.Storage.AcquireRequest.Deconstruct(out System.Collections.Generic.IReadOnlyList<string!>! Queues, out int MaxCount, out string! Owner, out System.DateTimeOffset Now, out System.TimeSpan LeaseDuration) -> void
+Kairo.Storage.AcquireRequest.Equals(Kairo.Storage.AcquireRequest? other) -> bool
+Kairo.Storage.AcquireRequest.LeaseDuration.get -> System.TimeSpan
+Kairo.Storage.AcquireRequest.LeaseDuration.init -> void
+Kairo.Storage.AcquireRequest.MaxCount.get -> int
+Kairo.Storage.AcquireRequest.MaxCount.init -> void
+Kairo.Storage.AcquireRequest.Now.get -> System.DateTimeOffset
+Kairo.Storage.AcquireRequest.Now.init -> void
+Kairo.Storage.AcquireRequest.Owner.get -> string!
+Kairo.Storage.AcquireRequest.Owner.init -> void
+Kairo.Storage.AcquireRequest.Queues.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Kairo.Storage.AcquireRequest.Queues.init -> void
+Kairo.Storage.ContinuationRules
+Kairo.Storage.DeadServerCleanup
+Kairo.Storage.DeadServerCleanup.<Clone>$() -> Kairo.Storage.DeadServerCleanup!
+Kairo.Storage.DeadServerCleanup.DeadServerCleanup(System.Collections.Generic.IReadOnlyList<string!>! ServerIds, int ReleasedJobCount) -> void
+Kairo.Storage.DeadServerCleanup.Deconstruct(out System.Collections.Generic.IReadOnlyList<string!>! ServerIds, out int ReleasedJobCount) -> void
+Kairo.Storage.DeadServerCleanup.Equals(Kairo.Storage.DeadServerCleanup? other) -> bool
+Kairo.Storage.DeadServerCleanup.ReleasedJobCount.get -> int
+Kairo.Storage.DeadServerCleanup.ReleasedJobCount.init -> void
+Kairo.Storage.DeadServerCleanup.ServerIds.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Kairo.Storage.DeadServerCleanup.ServerIds.init -> void
+Kairo.Storage.IJobNotificationListener
+Kairo.Storage.IJobNotificationListener.ListenAsync(System.Action! onJobAvailable, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.IJobStorage
+Kairo.Storage.IJobStorage.AcquireAsync(Kairo.Storage.AcquireRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.IJobStorage.CountJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobCount!>!>!
+Kairo.Storage.IJobStorage.CreateAsync(Kairo.Storage.JobRecord! job, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Kairo.Storage.IJobStorage.DeleteFinishedJobsAsync(Kairo.JobState state, System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.IJobStorage.GetAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.JobRecord?>!
+Kairo.Storage.IJobStorage.GetHistoryAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobHistoryEntry!>!>!
+Kairo.Storage.IJobStorage.GetLockOwnerAsync(string! name, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
+Kairo.Storage.IJobStorage.GetRecurringAsync(string! name, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.RecurringJobRecord?>!
+Kairo.Storage.IJobStorage.GetRecurringJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.RecurringJobRecord!>!>!
+Kairo.Storage.IJobStorage.GetServersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.ServerRecord!>!>!
+Kairo.Storage.IJobStorage.HeartbeatAsync(Kairo.Storage.ServerRecord! server, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.IJobStorage.ListJobsAsync(Kairo.Storage.JobQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.IJobStorage.ReleaseLockAsync(string! name, string! owner, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.IJobStorage.RemoveDeadServersAsync(System.DateTimeOffset heartbeatBefore, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.DeadServerCleanup!>!
+Kairo.Storage.IJobStorage.RemoveServerAsync(string! serverId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.IJobStorage.RenewLeasesAsync(string! owner, System.Collections.Generic.IReadOnlyCollection<string!>! jobIds, System.DateTimeOffset leaseExpiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyCollection<string!>!>!
+Kairo.Storage.IJobStorage.RequeueAsync(string! jobId, System.DateTimeOffset now, string! reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.IJobStorage.SaveRecurringAsync(Kairo.Storage.RecurringJobRecord! record, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.IJobStorage.SetRecurringPausedAsync(string! name, bool isPaused, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.IJobStorage.TransitionAsync(Kairo.Storage.JobTransition! transition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.IJobStorage.TryAcquireLockAsync(string! name, string! owner, System.DateTimeOffset now, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.IJobStorage.TryAdvanceRecurringAsync(Kairo.Storage.RecurringAdvance! advance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.JobCount
+Kairo.Storage.JobCount.<Clone>$() -> Kairo.Storage.JobCount!
+Kairo.Storage.JobCount.Count.get -> long
+Kairo.Storage.JobCount.Count.init -> void
+Kairo.Storage.JobCount.Deconstruct(out string! Queue, out Kairo.JobState State, out long Count) -> void
+Kairo.Storage.JobCount.Equals(Kairo.Storage.JobCount? other) -> bool
+Kairo.Storage.JobCount.JobCount(string! Queue, Kairo.JobState State, long Count) -> void
+Kairo.Storage.JobCount.Queue.get -> string!
+Kairo.Storage.JobCount.Queue.init -> void
+Kairo.Storage.JobCount.State.get -> Kairo.JobState
+Kairo.Storage.JobCount.State.init -> void
+Kairo.Storage.JobError
+Kairo.Storage.JobError.<Clone>$() -> Kairo.Storage.JobError!
+Kairo.Storage.JobError.Deconstruct(out string! Type, out string! Message, out string? Details) -> void
+Kairo.Storage.JobError.Details.get -> string?
+Kairo.Storage.JobError.Details.init -> void
+Kairo.Storage.JobError.Equals(Kairo.Storage.JobError? other) -> bool
+Kairo.Storage.JobError.JobError(string! Type, string! Message, string? Details) -> void
+Kairo.Storage.JobError.Message.get -> string!
+Kairo.Storage.JobError.Message.init -> void
+Kairo.Storage.JobError.Type.get -> string!
+Kairo.Storage.JobError.Type.init -> void
+Kairo.Storage.JobHistoryEntry
+Kairo.Storage.JobHistoryEntry.<Clone>$() -> Kairo.Storage.JobHistoryEntry!
+Kairo.Storage.JobHistoryEntry.At.get -> System.DateTimeOffset
+Kairo.Storage.JobHistoryEntry.At.init -> void
+Kairo.Storage.JobHistoryEntry.Deconstruct(out System.DateTimeOffset At, out Kairo.JobState State, out string? Owner, out string? Reason, out Kairo.Storage.JobError? Error) -> void
+Kairo.Storage.JobHistoryEntry.Equals(Kairo.Storage.JobHistoryEntry? other) -> bool
+Kairo.Storage.JobHistoryEntry.Error.get -> Kairo.Storage.JobError?
+Kairo.Storage.JobHistoryEntry.Error.init -> void
+Kairo.Storage.JobHistoryEntry.JobHistoryEntry(System.DateTimeOffset At, Kairo.JobState State, string? Owner = null, string? Reason = null, Kairo.Storage.JobError? Error = null) -> void
+Kairo.Storage.JobHistoryEntry.Owner.get -> string?
+Kairo.Storage.JobHistoryEntry.Owner.init -> void
+Kairo.Storage.JobHistoryEntry.Reason.get -> string?
+Kairo.Storage.JobHistoryEntry.Reason.init -> void
+Kairo.Storage.JobHistoryEntry.State.get -> Kairo.JobState
+Kairo.Storage.JobHistoryEntry.State.init -> void
+Kairo.Storage.JobQuery
+Kairo.Storage.JobQuery.<Clone>$() -> Kairo.Storage.JobQuery!
+Kairo.Storage.JobQuery.Equals(Kairo.Storage.JobQuery? other) -> bool
+Kairo.Storage.JobQuery.JobQuery() -> void
+Kairo.Storage.JobQuery.Limit.get -> int
+Kairo.Storage.JobQuery.Limit.init -> void
+Kairo.Storage.JobQuery.Offset.get -> int
+Kairo.Storage.JobQuery.Offset.init -> void
+Kairo.Storage.JobQuery.ParentJobId.get -> string?
+Kairo.Storage.JobQuery.ParentJobId.init -> void
+Kairo.Storage.JobQuery.Queue.get -> string?
+Kairo.Storage.JobQuery.Queue.init -> void
+Kairo.Storage.JobQuery.State.get -> Kairo.JobState?
+Kairo.Storage.JobQuery.State.init -> void
+Kairo.Storage.JobQuery.Validate() -> void
+Kairo.Storage.JobRecord
+Kairo.Storage.JobRecord.<Clone>$() -> Kairo.Storage.JobRecord!
+Kairo.Storage.JobRecord.Attempt.get -> int
+Kairo.Storage.JobRecord.Attempt.init -> void
+Kairo.Storage.JobRecord.CompletedAt.get -> System.DateTimeOffset?
+Kairo.Storage.JobRecord.CompletedAt.init -> void
+Kairo.Storage.JobRecord.ContinueWhen.get -> Kairo.ContinueWhen
+Kairo.Storage.JobRecord.ContinueWhen.init -> void
+Kairo.Storage.JobRecord.CreatedAt.get -> System.DateTimeOffset
+Kairo.Storage.JobRecord.CreatedAt.init -> void
+Kairo.Storage.JobRecord.DueAt.get -> System.DateTimeOffset
+Kairo.Storage.JobRecord.DueAt.init -> void
+Kairo.Storage.JobRecord.Equals(Kairo.Storage.JobRecord? other) -> bool
+Kairo.Storage.JobRecord.Id.get -> string!
+Kairo.Storage.JobRecord.Id.init -> void
+Kairo.Storage.JobRecord.IdempotencyKey.get -> string?
+Kairo.Storage.JobRecord.IdempotencyKey.init -> void
+Kairo.Storage.JobRecord.JobRecord() -> void
+Kairo.Storage.JobRecord.LastError.get -> Kairo.Storage.JobError?
+Kairo.Storage.JobRecord.LastError.init -> void
+Kairo.Storage.JobRecord.LeaseExpiresAt.get -> System.DateTimeOffset?
+Kairo.Storage.JobRecord.LeaseExpiresAt.init -> void
+Kairo.Storage.JobRecord.LeaseOwner.get -> string?
+Kairo.Storage.JobRecord.LeaseOwner.init -> void
+Kairo.Storage.JobRecord.MaxAttempts.get -> int
+Kairo.Storage.JobRecord.MaxAttempts.init -> void
+Kairo.Storage.JobRecord.Name.get -> string!
+Kairo.Storage.JobRecord.Name.init -> void
+Kairo.Storage.JobRecord.ParentJobId.get -> string?
+Kairo.Storage.JobRecord.ParentJobId.init -> void
+Kairo.Storage.JobRecord.Payload.get -> string?
+Kairo.Storage.JobRecord.Payload.init -> void
+Kairo.Storage.JobRecord.Queue.get -> string!
+Kairo.Storage.JobRecord.Queue.init -> void
+Kairo.Storage.JobRecord.RecurringJobName.get -> string?
+Kairo.Storage.JobRecord.RecurringJobName.init -> void
+Kairo.Storage.JobRecord.State.get -> Kairo.JobState
+Kairo.Storage.JobRecord.State.init -> void
+Kairo.Storage.JobRecord.TraceParent.get -> string?
+Kairo.Storage.JobRecord.TraceParent.init -> void
+Kairo.Storage.JobRecord.TraceState.get -> string?
+Kairo.Storage.JobRecord.TraceState.init -> void
+Kairo.Storage.JobTransition
+Kairo.Storage.JobTransition.<Clone>$() -> Kairo.Storage.JobTransition!
+Kairo.Storage.JobTransition.DueAt.get -> System.DateTimeOffset?
+Kairo.Storage.JobTransition.DueAt.init -> void
+Kairo.Storage.JobTransition.Equals(Kairo.Storage.JobTransition? other) -> bool
+Kairo.Storage.JobTransition.Error.get -> Kairo.Storage.JobError?
+Kairo.Storage.JobTransition.Error.init -> void
+Kairo.Storage.JobTransition.JobId.get -> string!
+Kairo.Storage.JobTransition.JobId.init -> void
+Kairo.Storage.JobTransition.JobTransition() -> void
+Kairo.Storage.JobTransition.NewState.get -> Kairo.JobState
+Kairo.Storage.JobTransition.NewState.init -> void
+Kairo.Storage.JobTransition.Now.get -> System.DateTimeOffset
+Kairo.Storage.JobTransition.Now.init -> void
+Kairo.Storage.JobTransition.Owner.get -> string!
+Kairo.Storage.JobTransition.Owner.init -> void
+Kairo.Storage.JobTransition.Reason.get -> string?
+Kairo.Storage.JobTransition.Reason.init -> void
+Kairo.Storage.JobTransition.UndoAttempt.get -> bool
+Kairo.Storage.JobTransition.UndoAttempt.init -> void
+Kairo.Storage.KairoLocks
+Kairo.Storage.RecurringAdvance
+Kairo.Storage.RecurringAdvance.<Clone>$() -> Kairo.Storage.RecurringAdvance!
+Kairo.Storage.RecurringAdvance.Deconstruct(out string! Name, out System.DateTimeOffset? ExpectedNextRunAt, out System.DateTimeOffset? NextRunAt, out System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! Jobs, out System.DateTimeOffset Now) -> void
+Kairo.Storage.RecurringAdvance.Equals(Kairo.Storage.RecurringAdvance? other) -> bool
+Kairo.Storage.RecurringAdvance.ExpectedNextRunAt.get -> System.DateTimeOffset?
+Kairo.Storage.RecurringAdvance.ExpectedNextRunAt.init -> void
+Kairo.Storage.RecurringAdvance.Jobs.get -> System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!
+Kairo.Storage.RecurringAdvance.Jobs.init -> void
+Kairo.Storage.RecurringAdvance.Name.get -> string!
+Kairo.Storage.RecurringAdvance.Name.init -> void
+Kairo.Storage.RecurringAdvance.NextRunAt.get -> System.DateTimeOffset?
+Kairo.Storage.RecurringAdvance.NextRunAt.init -> void
+Kairo.Storage.RecurringAdvance.Now.get -> System.DateTimeOffset
+Kairo.Storage.RecurringAdvance.Now.init -> void
+Kairo.Storage.RecurringAdvance.RecurringAdvance(string! Name, System.DateTimeOffset? ExpectedNextRunAt, System.DateTimeOffset? NextRunAt, System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! Jobs, System.DateTimeOffset Now) -> void
+Kairo.Storage.RecurringJobRecord
+Kairo.Storage.RecurringJobRecord.<Clone>$() -> Kairo.Storage.RecurringJobRecord!
+Kairo.Storage.RecurringJobRecord.Cron.get -> string!
+Kairo.Storage.RecurringJobRecord.Cron.init -> void
+Kairo.Storage.RecurringJobRecord.Equals(Kairo.Storage.RecurringJobRecord? other) -> bool
+Kairo.Storage.RecurringJobRecord.IsPaused.get -> bool
+Kairo.Storage.RecurringJobRecord.IsPaused.init -> void
+Kairo.Storage.RecurringJobRecord.JobName.get -> string!
+Kairo.Storage.RecurringJobRecord.JobName.init -> void
+Kairo.Storage.RecurringJobRecord.LastJobId.get -> string?
+Kairo.Storage.RecurringJobRecord.LastJobId.init -> void
+Kairo.Storage.RecurringJobRecord.Misfire.get -> Kairo.Misfire
+Kairo.Storage.RecurringJobRecord.Misfire.init -> void
+Kairo.Storage.RecurringJobRecord.Name.get -> string!
+Kairo.Storage.RecurringJobRecord.Name.init -> void
+Kairo.Storage.RecurringJobRecord.NextRunAt.get -> System.DateTimeOffset?
+Kairo.Storage.RecurringJobRecord.NextRunAt.init -> void
+Kairo.Storage.RecurringJobRecord.Payload.get -> string?
+Kairo.Storage.RecurringJobRecord.Payload.init -> void
+Kairo.Storage.RecurringJobRecord.PreventOverlap.get -> bool
+Kairo.Storage.RecurringJobRecord.PreventOverlap.init -> void
+Kairo.Storage.RecurringJobRecord.Queue.get -> string?
+Kairo.Storage.RecurringJobRecord.Queue.init -> void
+Kairo.Storage.RecurringJobRecord.RecurringJobRecord() -> void
+Kairo.Storage.RecurringJobRecord.TimeZoneId.get -> string?
+Kairo.Storage.RecurringJobRecord.TimeZoneId.init -> void
+Kairo.Storage.RecurringJobRecord.UpdatedAt.get -> System.DateTimeOffset
+Kairo.Storage.RecurringJobRecord.UpdatedAt.init -> void
+Kairo.Storage.ResolvedContinuation
+Kairo.Storage.ResolvedContinuation.<Clone>$() -> Kairo.Storage.ResolvedContinuation!
+Kairo.Storage.ResolvedContinuation.Deconstruct(out Kairo.Storage.JobRecord! Job, out string! Reason) -> void
+Kairo.Storage.ResolvedContinuation.Equals(Kairo.Storage.ResolvedContinuation? other) -> bool
+Kairo.Storage.ResolvedContinuation.Job.get -> Kairo.Storage.JobRecord!
+Kairo.Storage.ResolvedContinuation.Job.init -> void
+Kairo.Storage.ResolvedContinuation.Reason.get -> string!
+Kairo.Storage.ResolvedContinuation.Reason.init -> void
+Kairo.Storage.ResolvedContinuation.ResolvedContinuation(Kairo.Storage.JobRecord! Job, string! Reason) -> void
+Kairo.Storage.ServerRecord
+Kairo.Storage.ServerRecord.<Clone>$() -> Kairo.Storage.ServerRecord!
+Kairo.Storage.ServerRecord.ApplicationName.get -> string!
+Kairo.Storage.ServerRecord.ApplicationName.init -> void
+Kairo.Storage.ServerRecord.Equals(Kairo.Storage.ServerRecord? other) -> bool
+Kairo.Storage.ServerRecord.HeartbeatAt.get -> System.DateTimeOffset
+Kairo.Storage.ServerRecord.HeartbeatAt.init -> void
+Kairo.Storage.ServerRecord.Id.get -> string!
+Kairo.Storage.ServerRecord.Id.init -> void
+Kairo.Storage.ServerRecord.Name.get -> string!
+Kairo.Storage.ServerRecord.Name.init -> void
+Kairo.Storage.ServerRecord.Queues.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Kairo.Storage.ServerRecord.Queues.init -> void
+Kairo.Storage.ServerRecord.ServerRecord() -> void
+Kairo.Storage.ServerRecord.StartedAt.get -> System.DateTimeOffset
+Kairo.Storage.ServerRecord.StartedAt.init -> void
+Kairo.Storage.ServerRecord.WorkerCount.get -> int
+Kairo.Storage.ServerRecord.WorkerCount.init -> void
+Microsoft.Extensions.DependencyInjection.KairoServiceCollectionExtensions
+override Kairo.Storage.AcquireRequest.Equals(object? obj) -> bool
+override Kairo.Storage.AcquireRequest.GetHashCode() -> int
+override Kairo.Storage.AcquireRequest.ToString() -> string!
+override Kairo.Storage.DeadServerCleanup.Equals(object? obj) -> bool
+override Kairo.Storage.DeadServerCleanup.GetHashCode() -> int
+override Kairo.Storage.DeadServerCleanup.ToString() -> string!
+override Kairo.Storage.JobCount.Equals(object? obj) -> bool
+override Kairo.Storage.JobCount.GetHashCode() -> int
+override Kairo.Storage.JobCount.ToString() -> string!
+override Kairo.Storage.JobError.Equals(object? obj) -> bool
+override Kairo.Storage.JobError.GetHashCode() -> int
+override Kairo.Storage.JobError.ToString() -> string!
+override Kairo.Storage.JobHistoryEntry.Equals(object? obj) -> bool
+override Kairo.Storage.JobHistoryEntry.GetHashCode() -> int
+override Kairo.Storage.JobHistoryEntry.ToString() -> string!
+override Kairo.Storage.JobQuery.Equals(object? obj) -> bool
+override Kairo.Storage.JobQuery.GetHashCode() -> int
+override Kairo.Storage.JobQuery.ToString() -> string!
+override Kairo.Storage.JobRecord.Equals(object? obj) -> bool
+override Kairo.Storage.JobRecord.GetHashCode() -> int
+override Kairo.Storage.JobRecord.ToString() -> string!
+override Kairo.Storage.JobTransition.Equals(object? obj) -> bool
+override Kairo.Storage.JobTransition.GetHashCode() -> int
+override Kairo.Storage.JobTransition.ToString() -> string!
+override Kairo.Storage.RecurringAdvance.Equals(object? obj) -> bool
+override Kairo.Storage.RecurringAdvance.GetHashCode() -> int
+override Kairo.Storage.RecurringAdvance.ToString() -> string!
+override Kairo.Storage.RecurringJobRecord.Equals(object? obj) -> bool
+override Kairo.Storage.RecurringJobRecord.GetHashCode() -> int
+override Kairo.Storage.RecurringJobRecord.ToString() -> string!
+override Kairo.Storage.ResolvedContinuation.Equals(object? obj) -> bool
+override Kairo.Storage.ResolvedContinuation.GetHashCode() -> int
+override Kairo.Storage.ResolvedContinuation.ToString() -> string!
+override Kairo.Storage.ServerRecord.Equals(object? obj) -> bool
+override Kairo.Storage.ServerRecord.GetHashCode() -> int
+override Kairo.Storage.ServerRecord.ToString() -> string!
+static Kairo.Backoff.Exponential(System.TimeSpan initialDelay, System.TimeSpan maxDelay, bool jitter = true) -> Kairo.Backoff!
+static Kairo.Backoff.Fixed(System.TimeSpan delay) -> Kairo.Backoff!
+static Kairo.Backoff.None.get -> Kairo.Backoff!
+static Kairo.Storage.AcquireRequest.operator !=(Kairo.Storage.AcquireRequest? left, Kairo.Storage.AcquireRequest? right) -> bool
+static Kairo.Storage.AcquireRequest.operator ==(Kairo.Storage.AcquireRequest? left, Kairo.Storage.AcquireRequest? right) -> bool
+static Kairo.Storage.ContinuationRules.CancelledReason(string! parentJobId, Kairo.JobState parentState) -> string!
+static Kairo.Storage.ContinuationRules.DescribeOutcome(Kairo.JobState parentState) -> string!
+static Kairo.Storage.ContinuationRules.ReleasedReason(string! parentJobId, Kairo.JobState parentState) -> string!
+static Kairo.Storage.ContinuationRules.Resolve(Kairo.Storage.JobRecord! continuation, Kairo.JobState parentState, System.DateTimeOffset now) -> Kairo.Storage.ResolvedContinuation!
+static Kairo.Storage.ContinuationRules.ShouldRun(Kairo.ContinueWhen continueWhen, Kairo.JobState parentState) -> bool
+static Kairo.Storage.ContinuationRules.ValidateNewJob(Kairo.Storage.JobRecord! job) -> void
+static Kairo.Storage.DeadServerCleanup.operator !=(Kairo.Storage.DeadServerCleanup? left, Kairo.Storage.DeadServerCleanup? right) -> bool
+static Kairo.Storage.DeadServerCleanup.operator ==(Kairo.Storage.DeadServerCleanup? left, Kairo.Storage.DeadServerCleanup? right) -> bool
+static Kairo.Storage.JobCount.operator !=(Kairo.Storage.JobCount? left, Kairo.Storage.JobCount? right) -> bool
+static Kairo.Storage.JobCount.operator ==(Kairo.Storage.JobCount? left, Kairo.Storage.JobCount? right) -> bool
+static Kairo.Storage.JobError.FromException(System.Exception! exception) -> Kairo.Storage.JobError!
+static Kairo.Storage.JobError.operator !=(Kairo.Storage.JobError? left, Kairo.Storage.JobError? right) -> bool
+static Kairo.Storage.JobError.operator ==(Kairo.Storage.JobError? left, Kairo.Storage.JobError? right) -> bool
+static Kairo.Storage.JobHistoryEntry.operator !=(Kairo.Storage.JobHistoryEntry? left, Kairo.Storage.JobHistoryEntry? right) -> bool
+static Kairo.Storage.JobHistoryEntry.operator ==(Kairo.Storage.JobHistoryEntry? left, Kairo.Storage.JobHistoryEntry? right) -> bool
+static Kairo.Storage.JobQuery.operator !=(Kairo.Storage.JobQuery? left, Kairo.Storage.JobQuery? right) -> bool
+static Kairo.Storage.JobQuery.operator ==(Kairo.Storage.JobQuery? left, Kairo.Storage.JobQuery? right) -> bool
+static Kairo.Storage.JobRecord.operator !=(Kairo.Storage.JobRecord? left, Kairo.Storage.JobRecord? right) -> bool
+static Kairo.Storage.JobRecord.operator ==(Kairo.Storage.JobRecord? left, Kairo.Storage.JobRecord? right) -> bool
+static Kairo.Storage.JobTransition.IsValidNewState(Kairo.JobState state) -> bool
+static Kairo.Storage.JobTransition.operator !=(Kairo.Storage.JobTransition? left, Kairo.Storage.JobTransition? right) -> bool
+static Kairo.Storage.JobTransition.operator ==(Kairo.Storage.JobTransition? left, Kairo.Storage.JobTransition? right) -> bool
+static Kairo.Storage.KairoLocks.Leader(string! applicationName) -> string!
+static Kairo.Storage.RecurringAdvance.operator !=(Kairo.Storage.RecurringAdvance? left, Kairo.Storage.RecurringAdvance? right) -> bool
+static Kairo.Storage.RecurringAdvance.operator ==(Kairo.Storage.RecurringAdvance? left, Kairo.Storage.RecurringAdvance? right) -> bool
+static Kairo.Storage.RecurringJobRecord.operator !=(Kairo.Storage.RecurringJobRecord? left, Kairo.Storage.RecurringJobRecord? right) -> bool
+static Kairo.Storage.RecurringJobRecord.operator ==(Kairo.Storage.RecurringJobRecord? left, Kairo.Storage.RecurringJobRecord? right) -> bool
+static Kairo.Storage.ResolvedContinuation.operator !=(Kairo.Storage.ResolvedContinuation? left, Kairo.Storage.ResolvedContinuation? right) -> bool
+static Kairo.Storage.ResolvedContinuation.operator ==(Kairo.Storage.ResolvedContinuation? left, Kairo.Storage.ResolvedContinuation? right) -> bool
+static Kairo.Storage.ServerRecord.operator !=(Kairo.Storage.ServerRecord? left, Kairo.Storage.ServerRecord? right) -> bool
+static Kairo.Storage.ServerRecord.operator ==(Kairo.Storage.ServerRecord? left, Kairo.Storage.ServerRecord? right) -> bool
+static Microsoft.Extensions.DependencyInjection.KairoServiceCollectionExtensions.AddKairo(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Kairo.KairoBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.KairoServiceCollectionExtensions.AddKairo(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Kairo.KairoBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static readonly Kairo.Storage.DeadServerCleanup.None -> Kairo.Storage.DeadServerCleanup!

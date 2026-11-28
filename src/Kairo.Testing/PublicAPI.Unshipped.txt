@@ -1,0 +1,11 @@
+#nullable enable
+Kairo.Testing.KairoTestHost
+Kairo.Testing.KairoTestHost.AdvanceAsync(System.TimeSpan duration, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
+Kairo.Testing.KairoTestHost.Client.get -> Kairo.IJobClient!
+Kairo.Testing.KairoTestHost.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Kairo.Testing.KairoTestHost.GetJobAsync(string! jobId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Kairo.Storage.JobRecord!>!
+Kairo.Testing.KairoTestHost.RunDueJobsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
+Kairo.Testing.KairoTestHost.Services.get -> System.IServiceProvider!
+Kairo.Testing.KairoTestHost.Storage.get -> Kairo.Storage.IJobStorage!
+Kairo.Testing.KairoTestHost.Time.get -> Microsoft.Extensions.Time.Testing.FakeTimeProvider!
+static Kairo.Testing.KairoTestHost.Create(System.Action<Kairo.KairoBuilder!>! configure, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>? configureServices = null, System.DateTimeOffset? startTime = null) -> Kairo.Testing.KairoTestHost!

@@ -6,10 +6,13 @@ namespace Kairo.Storage;
 /// </summary>
 public sealed record JobQuery
 {
+    /// <summary>The largest <see cref="Limit"/> a query can ask for.</summary>
     public const int MaxLimit = 500;
 
+    /// <summary>Only the jobs in this state.</summary>
     public JobState? State { get; init; }
 
+    /// <summary>Only the jobs in this queue.</summary>
     public string? Queue { get; init; }
 
     /// <summary>Only the continuations of this job.</summary>

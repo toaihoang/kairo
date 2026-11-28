@@ -2,7 +2,28 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a dashboard (phase 7), retention of finished jobs (phase 8), managing jobs from code and the dashboard (phase 9), and SQL Server storage (phase 10).
+> Status: **preview**, preparing the first release, 0.1.0. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a dashboard (phase 7), retention of finished jobs (phase 8), managing jobs from code and the dashboard (phase 9), SQL Server storage (phase 10), and API docs and NuGet packages (phase 11).
+
+## Packages
+| Package | What it adds |
+|---|---|
+| `Kairo.Core` | The engine: `AddKairo`, `IJobClient`, the hosted server, recurring jobs, traces, metrics and the health check |
+| `Kairo.Abstractions` | `IJob`, `IJob<T>`, `JobContext`, `[Job]` and the other types that job code needs; referenced by `Kairo.Core` |
+| `Kairo.SourceGenerator` | `[Job]` registration without reflection, and the KAIRO001-006 analyzers (a development dependency) |
+| `Kairo.Storage.InMemory` | In-memory storage, for development, tests and small apps |
+| `Kairo.Storage.PostgreSql` | PostgreSQL storage |
+| `Kairo.Storage.SqlServer` | SQL Server and Azure SQL storage |
+| `Kairo.Dashboard` | The web dashboard, for ASP.NET Core apps |
+| `Kairo.Testing` | `KairoTestHost`: runs jobs one by one on a fake clock in unit tests |
+| `Kairo.Storage.Testing` | The conformance tests for storage providers |
+
+```bash
+dotnet add package Kairo.Core
+dotnet add package Kairo.Storage.PostgreSql
+dotnet add package Kairo.SourceGenerator
+```
+
+Every package has XML docs for IntelliSense, SourceLink and a symbol package, so you can step into Kairo's code while debugging.
 
 ## Quick start
 ```csharp
@@ -298,6 +319,13 @@ dotnet publish samples/Kairo.Samples.MinimalApi -r win-x64   # Native AOT check
 ```
 
 Native AOT publish needs the platform toolchain: the C++ build tools on Windows, or clang on Linux.
+
+## Releasing
+1. **Version:** set `VersionPrefix` in `src/Directory.Build.props` (for example `0.2.0`).
+2. **Public API:** in every package, move the lines of `PublicAPI.Unshipped.txt` to `PublicAPI.Shipped.txt`. The build fails (RS0016, RS0017) when a public member is added, changed or removed without being listed there, so every API change shows up in review.
+3. **Tag:** create the tag `v0.2.0` and push it. CI checks that the tag matches `VersionPrefix`, builds, tests, packs, and publishes the packages and symbols to nuget.org. This needs the `NUGET_API_KEY` secret, and the `nuget` environment can require an approval first.
+
+Every other CI build packs prerelease packages (`0.2.0-ci.<run>`) as a build artifact; a local `dotnet pack` gives `-dev` versions.
 
 ## Code style
 Code style is defined in `.editorconfig`, and the build enforces it (`EnforceCodeStyleInBuild` with warnings as errors). Run `dotnet format Kairo.slnx` to apply the fixable rules.

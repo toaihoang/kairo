@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Kairo;
 
+/// <summary>Registers the SQL Server storage.</summary>
 public static class SqlServerKairoBuilderExtensions
 {
     /// <summary>

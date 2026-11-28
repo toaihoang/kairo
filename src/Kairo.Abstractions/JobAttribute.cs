@@ -26,6 +26,7 @@ public sealed class JobAttribute : Attribute
         Name = name;
     }
 
+    /// <summary>The job name, or <see langword="null"/> to use the class name.</summary>
     public string? Name { get; }
 
     /// <summary>The default queue for this job.</summary>

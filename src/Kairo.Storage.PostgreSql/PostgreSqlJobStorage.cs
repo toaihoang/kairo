@@ -20,6 +20,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
     private volatile bool _schemaReady;
     private bool _disposed;
 
+    /// <summary>Creates the storage. It connects only when first used, and then creates or checks its tables.</summary>
     public PostgreSqlJobStorage(PostgreSqlStorageOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -44,6 +45,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
 
     internal string NotificationChannel => _commands.NotificationChannel;
 
+    /// <inheritdoc/>
     public async Task<string> CreateAsync(JobRecord job, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(job);
@@ -75,6 +77,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return jobId;
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<JobRecord>> AcquireAsync(AcquireRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -99,6 +102,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return jobs;
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyCollection<string>> RenewLeasesAsync(
         string owner,
         IReadOnlyCollection<string> jobIds,
@@ -124,6 +128,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return renewedJobIds;
     }
 
+    /// <inheritdoc/>
     public async Task<bool> TransitionAsync(JobTransition transition, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transition);
@@ -169,6 +174,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return true;
     }
 
+    /// <inheritdoc/>
     public async Task<JobRecord?> GetAsync(string jobId, CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -186,6 +192,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return PostgreSqlRecordReader.ReadJob(reader);
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<JobHistoryEntry>> GetHistoryAsync(string jobId, CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -204,6 +211,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return history;
     }
 
+    /// <inheritdoc/>
     public async Task<RecurringJobRecord?> GetRecurringAsync(string name, CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -221,6 +229,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return PostgreSqlRecordReader.ReadRecurringJob(reader);
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -238,6 +247,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return records;
     }
 
+    /// <inheritdoc/>
     public async Task SaveRecurringAsync(RecurringJobRecord record, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -261,6 +271,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
     public async Task<bool> TryAdvanceRecurringAsync(RecurringAdvance advance, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(advance);
@@ -300,6 +311,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return true;
     }
 
+    /// <inheritdoc/>
     public async Task<bool> TryAcquireLockAsync(string name, string owner, DateTimeOffset now, DateTimeOffset expiresAt, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -317,6 +329,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return acquired is not null;
     }
 
+    /// <inheritdoc/>
     public async Task ReleaseLockAsync(string name, string owner, CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -328,6 +341,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
     public async Task HeartbeatAsync(ServerRecord server, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(server);
@@ -345,6 +359,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<ServerRecord>> GetServersAsync(CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -362,6 +377,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return servers;
     }
 
+    /// <inheritdoc/>
     public async Task RemoveServerAsync(string serverId, CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -372,6 +388,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
     public async Task<DeadServerCleanup> RemoveDeadServersAsync(DateTimeOffset heartbeatBefore, DateTimeOffset now, CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -406,6 +423,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return new DeadServerCleanup(serverIds, releasedJobCount);
     }
 
+    /// <inheritdoc/>
     public async Task<string?> GetLockOwnerAsync(string name, DateTimeOffset now, CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -419,6 +437,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return (string?)owner;
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<JobCount>> CountJobsAsync(CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -436,6 +455,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return counts;
     }
 
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<JobRecord>> ListJobsAsync(JobQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -460,6 +480,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return jobs;
     }
 
+    /// <inheritdoc/>
     public async Task<int> DeleteFinishedJobsAsync(JobState state, DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
     {
         if (!state.IsTerminal())
@@ -478,6 +499,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
     public async Task<bool> RequeueAsync(string jobId, DateTimeOffset now, string reason, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reason);
@@ -503,6 +525,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return true;
     }
 
+    /// <inheritdoc/>
     public async Task<bool> SetRecurringPausedAsync(string name, bool isPaused, DateTimeOffset now, CancellationToken cancellationToken)
     {
         await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
@@ -515,6 +538,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
     }
 
+    /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
         if (_disposed)

@@ -26,6 +26,7 @@ public sealed class InMemoryJobStorage : IJobStorage
     // Increases with every waiting job, so jobs with the same due time keep their insertion order.
     private long _waitingSequence;
 
+    /// <inheritdoc/>
     public Task<string> CreateAsync(JobRecord job, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(job);
@@ -37,6 +38,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<JobRecord>> AcquireAsync(AcquireRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -71,6 +73,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.FromResult<IReadOnlyList<JobRecord>>(acquired);
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyCollection<string>> RenewLeasesAsync(
         string owner,
         IReadOnlyCollection<string> jobIds,
@@ -102,6 +105,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.FromResult<IReadOnlyCollection<string>>(renewedJobIds);
     }
 
+    /// <inheritdoc/>
     public Task<bool> TransitionAsync(JobTransition transition, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transition);
@@ -140,6 +144,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task<JobRecord?> GetAsync(string jobId, CancellationToken cancellationToken)
     {
         lock (_lock)
@@ -149,6 +154,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<JobHistoryEntry>> GetHistoryAsync(string jobId, CancellationToken cancellationToken)
     {
         List<JobHistoryEntry> copy = new List<JobHistoryEntry>();
@@ -163,6 +169,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.FromResult<IReadOnlyList<JobHistoryEntry>>(copy);
     }
 
+    /// <inheritdoc/>
     public Task<RecurringJobRecord?> GetRecurringAsync(string name, CancellationToken cancellationToken)
     {
         lock (_lock)
@@ -172,6 +179,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken cancellationToken)
     {
         List<RecurringJobRecord> copy;
@@ -183,6 +191,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.FromResult<IReadOnlyList<RecurringJobRecord>>(copy);
     }
 
+    /// <inheritdoc/>
     public Task SaveRecurringAsync(RecurringJobRecord record, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -195,6 +204,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.CompletedTask;
     }
 
+    /// <inheritdoc/>
     public Task<bool> TryAdvanceRecurringAsync(RecurringAdvance advance, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(advance);
@@ -228,6 +238,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task<bool> TryAcquireLockAsync(string name, string owner, DateTimeOffset now, DateTimeOffset expiresAt, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -250,6 +261,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task ReleaseLockAsync(string name, string owner, CancellationToken cancellationToken)
     {
         lock (_lock)
@@ -263,6 +275,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.CompletedTask;
     }
 
+    /// <inheritdoc/>
     public Task HeartbeatAsync(ServerRecord server, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(server);
@@ -277,6 +290,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.CompletedTask;
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<ServerRecord>> GetServersAsync(CancellationToken cancellationToken)
     {
         List<ServerRecord> servers;
@@ -289,6 +303,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.FromResult<IReadOnlyList<ServerRecord>>(servers);
     }
 
+    /// <inheritdoc/>
     public Task RemoveServerAsync(string serverId, CancellationToken cancellationToken)
     {
         lock (_lock)
@@ -299,6 +314,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.CompletedTask;
     }
 
+    /// <inheritdoc/>
     public Task<DeadServerCleanup> RemoveDeadServersAsync(DateTimeOffset heartbeatBefore, DateTimeOffset now, CancellationToken cancellationToken)
     {
         lock (_lock)
@@ -328,6 +344,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task<string?> GetLockOwnerAsync(string name, DateTimeOffset now, CancellationToken cancellationToken)
     {
         lock (_lock)
@@ -341,6 +358,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<JobCount>> CountJobsAsync(CancellationToken cancellationToken)
     {
         Dictionary<(string Queue, JobState State), long> counts = new Dictionary<(string Queue, JobState State), long>();
@@ -364,6 +382,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.FromResult<IReadOnlyList<JobCount>>(result);
     }
 
+    /// <inheritdoc/>
     public Task<IReadOnlyList<JobRecord>> ListJobsAsync(JobQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -386,6 +405,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         return Task.FromResult<IReadOnlyList<JobRecord>>(page);
     }
 
+    /// <inheritdoc/>
     public Task<int> DeleteFinishedJobsAsync(JobState state, DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
     {
         if (!state.IsTerminal())
@@ -418,6 +438,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task<bool> RequeueAsync(string jobId, DateTimeOffset now, string reason, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reason);
@@ -448,6 +469,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
     public Task<bool> SetRecurringPausedAsync(string name, bool isPaused, DateTimeOffset now, CancellationToken cancellationToken)
     {
         lock (_lock)

@@ -5,6 +5,7 @@ namespace Kairo.Storage;
 /// </summary>
 public sealed record JobTransition
 {
+    /// <summary>The job to move.</summary>
     public required string JobId { get; init; }
 
     /// <summary>The lease owner. The transition fails when it no longer owns the job.</summary>
@@ -16,13 +17,16 @@ public sealed record JobTransition
     /// </summary>
     public required JobState NewState { get; init; }
 
+    /// <summary>The current time, written into the history.</summary>
     public required DateTimeOffset Now { get; init; }
 
     /// <summary>The new due time. Required for <see cref="JobState.Scheduled"/>.</summary>
     public DateTimeOffset? DueAt { get; init; }
 
+    /// <summary>The error of the failed attempt, if any; it replaces the job's last error.</summary>
     public JobError? Error { get; init; }
 
+    /// <summary>A short explanation for the history.</summary>
     public string? Reason { get; init; }
 
     /// <summary>
