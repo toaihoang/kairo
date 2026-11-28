@@ -18,6 +18,7 @@ public sealed class InMemoryJobStorage : IJobStorage
     private readonly Dictionary<string, string> _jobIdsByIdempotencyKey = new Dictionary<string, string>(StringComparer.Ordinal);
     private readonly Dictionary<string, SortedSet<WaitingJob>> _waitingJobsByQueue = new Dictionary<string, SortedSet<WaitingJob>>(StringComparer.Ordinal);
     private readonly HashSet<string> _processingJobIds = new HashSet<string>(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> _awaitingJobIdsByParent = new Dictionary<string, List<string>>(StringComparer.Ordinal);
     private readonly Dictionary<string, RecurringJobRecord> _recurringJobs = new Dictionary<string, RecurringJobRecord>(StringComparer.Ordinal);
     private readonly Dictionary<string, HeldLock> _locks = new Dictionary<string, HeldLock>(StringComparer.Ordinal);
     private readonly Dictionary<string, ServerRecord> _servers = new Dictionary<string, ServerRecord>(StringComparer.Ordinal);
@@ -129,6 +130,12 @@ public sealed class InMemoryJobStorage : IJobStorage
 
             JobHistoryEntry entry = new JobHistoryEntry(transition.Now, transition.NewState, transition.Owner, transition.Reason, transition.Error);
             AddHistoryWhileLocked(job.Id, entry);
+
+            if (updated.State.IsTerminal())
+            {
+                ResolveContinuationsWhileLocked(job.Id, updated.State, transition.Now);
+            }
+
             return Task.FromResult(true);
         }
     }
@@ -408,10 +415,7 @@ public sealed class InMemoryJobStorage : IJobStorage
 
     private string CreateJobWhileLocked(JobRecord job)
     {
-        if (!job.State.IsWaiting())
-        {
-            throw new ArgumentException($"A new job must be Scheduled or Enqueued, not {job.State}.", nameof(job));
-        }
+        ContinuationRules.ValidateNewJob(job);
 
         if (job.IdempotencyKey is not null)
         {
@@ -421,19 +425,90 @@ public sealed class InMemoryJobStorage : IJobStorage
             }
         }
 
-        if (!_jobs.TryAdd(job.Id, job))
+        if (_jobs.ContainsKey(job.Id))
         {
             throw new InvalidOperationException($"A job with id '{job.Id}' already exists.");
         }
 
+        // A continuation of a finished parent is decided now; otherwise it waits for the parent.
+        string? reason = null;
+        if (job.State == JobState.Awaiting)
+        {
+            if (!_jobs.TryGetValue(job.ParentJobId!, out JobRecord? parent))
+            {
+                throw new ArgumentException($"The parent job '{job.ParentJobId}' was not found.", nameof(job));
+            }
+
+            if (parent.State.IsTerminal())
+            {
+                (job, reason) = ContinuationRules.Resolve(job, parent.State, job.CreatedAt);
+            }
+        }
+
+        _jobs.Add(job.Id, job);
         if (job.IdempotencyKey is not null)
         {
             _jobIdsByIdempotencyKey.Add(job.IdempotencyKey, job.Id);
         }
 
-        AddWaitingJobWhileLocked(job);
-        AddHistoryWhileLocked(job.Id, new JobHistoryEntry(job.CreatedAt, job.State));
+        if (job.State.IsWaiting())
+        {
+            AddWaitingJobWhileLocked(job);
+        }
+        else if (job.State == JobState.Awaiting)
+        {
+            AddAwaitingJobWhileLocked(job);
+        }
+
+        AddHistoryWhileLocked(job.Id, new JobHistoryEntry(job.CreatedAt, job.State, Reason: reason));
         return job.Id;
+    }
+
+    private void AddAwaitingJobWhileLocked(JobRecord job)
+    {
+        string parentJobId = job.ParentJobId!;
+        if (!_awaitingJobIdsByParent.TryGetValue(parentJobId, out List<string>? children))
+        {
+            children = new List<string>();
+            _awaitingJobIdsByParent.Add(parentJobId, children);
+        }
+
+        children.Add(job.Id);
+    }
+
+    /// <summary>
+    /// Enqueues or cancels the continuations of a job that just finished. A cancelled continuation
+    /// is a finished parent too, so its own continuations are resolved the same way.
+    /// </summary>
+    private void ResolveContinuationsWhileLocked(string parentJobId, JobState parentState, DateTimeOffset now)
+    {
+        Queue<(string JobId, JobState State)> finishedParents = new Queue<(string JobId, JobState State)>();
+        finishedParents.Enqueue((parentJobId, parentState));
+
+        while (finishedParents.Count > 0)
+        {
+            (string finishedJobId, JobState finishedState) = finishedParents.Dequeue();
+            if (!_awaitingJobIdsByParent.Remove(finishedJobId, out List<string>? children))
+            {
+                continue;
+            }
+
+            foreach (string childId in children)
+            {
+                (JobRecord resolved, string reason) = ContinuationRules.Resolve(_jobs[childId], finishedState, now);
+                _jobs[childId] = resolved;
+                AddHistoryWhileLocked(childId, new JobHistoryEntry(now, resolved.State, Reason: reason));
+
+                if (resolved.State == JobState.Enqueued)
+                {
+                    AddWaitingJobWhileLocked(resolved);
+                }
+                else
+                {
+                    finishedParents.Enqueue((childId, resolved.State));
+                }
+            }
+        }
     }
 
     private List<string> FindExpiredLeasesWhileLocked(AcquireRequest request)

@@ -215,6 +215,46 @@ public class PostgreSqlStorageTests
     }
 
     [Fact]
+    public async Task ContinuationReleasedByAnotherServer_WakesAnIdleServer_ThroughNotify()
+    {
+        JobProbe probe = new JobProbe();
+        string schema = PostgreSqlFixture.NewSchemaName();
+
+        HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(probe);
+        builder.Services.AddKairo(kairo => kairo
+            .UsePostgreSqlStorage(_fixture.ConnectionString, options => options.Schema = schema)
+            .AddJob<RecordingJob, string>("recording")
+            .Configure(options => options.PollInterval = TimeSpan.FromMinutes(10)));
+        using IHost host = builder.Build();
+        await host.StartAsync();
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        // Another server runs the parent, in a queue the idle server does not watch, and finishes it.
+        await using PostgreSqlJobStorage otherServer = _fixture.CreateStorage(schema);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        await otherServer.CreateAsync(NewJob("parent") with { Queue = "elsewhere", CreatedAt = now, DueAt = now }, CancellationToken.None);
+        JobRecord continuation = NewJob("continuation") with
+        {
+            Name = "recording",
+            Payload = "\"continued\"",
+            State = JobState.Awaiting,
+            ParentJobId = "parent",
+            CreatedAt = now,
+            DueAt = now,
+        };
+        await otherServer.CreateAsync(continuation, CancellationToken.None);
+        await otherServer.AcquireAsync(new AcquireRequest(new[] { "elsewhere" }, 1, "other-server", now, TimeSpan.FromMinutes(1)), CancellationToken.None);
+        await otherServer.TransitionAsync(new JobTransition { JobId = "parent", Owner = "other-server", NewState = JobState.Succeeded, Now = DateTimeOffset.UtcNow }, CancellationToken.None);
+
+        await probe.WaitForPayloadsAsync(1, TimeSpan.FromSeconds(10));
+        await host.StopAsync();
+
+        Assert.Equal(new[] { "continued" }, probe.Payloads);
+    }
+
+    [Fact]
     public async Task ManyServersOnOneDatabase_RunEveryJobExactlyOnce()
     {
         const int ServerCount = 3;

@@ -26,6 +26,8 @@ internal static class PostgreSqlRecordReader
             LeaseExpiresAt = GetNullableTime(reader, 12),
             CompletedAt = GetNullableTime(reader, 13),
             LastError = ReadError(reader, 14),
+            ParentJobId = GetNullableString(reader, 17),
+            ContinueWhen = (ContinueWhen)reader.GetInt16(18),
         };
     }
 

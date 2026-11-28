@@ -51,10 +51,47 @@ internal sealed class JobClient : IJobClient
         where TJob : IJob<TPayload>
         => CreateAsync(typeof(TJob), _serializer.Serialize(payload), _timeProvider.GetUtcNow() + delay, options, cancellationToken);
 
+    public Task<string> ContinueWithAsync<TJob>(string parentJobId, ContinueWhen continueWhen = ContinueWhen.Succeeded, EnqueueOptions? options = null, CancellationToken cancellationToken = default)
+        where TJob : IJob
+        => CreateContinuationAsync(typeof(TJob), parentJobId, payload: null, continueWhen, options, cancellationToken);
+
+    public Task<string> ContinueWithAsync<TJob, TPayload>(string parentJobId, TPayload payload, ContinueWhen continueWhen = ContinueWhen.Succeeded, EnqueueOptions? options = null, CancellationToken cancellationToken = default)
+        where TJob : IJob<TPayload>
+        => CreateContinuationAsync(typeof(TJob), parentJobId, _serializer.Serialize(payload), continueWhen, options, cancellationToken);
+
+    private Task<string> CreateAsync(
+        Type jobType,
+        string? payload,
+        DateTimeOffset? runAt,
+        EnqueueOptions? options,
+        CancellationToken cancellationToken)
+    {
+        return CreateAsync(jobType, payload, runAt, parentJobId: null, ContinueWhen.Succeeded, options, cancellationToken);
+    }
+
+    private Task<string> CreateContinuationAsync(
+        Type jobType,
+        string parentJobId,
+        string? payload,
+        ContinueWhen continueWhen,
+        EnqueueOptions? options,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(parentJobId);
+        if (!Enum.IsDefined(continueWhen))
+        {
+            throw new ArgumentOutOfRangeException(nameof(continueWhen), continueWhen, "Unknown ContinueWhen value.");
+        }
+
+        return CreateAsync(jobType, payload, runAt: null, parentJobId, continueWhen, options, cancellationToken);
+    }
+
     private async Task<string> CreateAsync(
         Type jobType,
         string? payload,
         DateTimeOffset? runAt,
+        string? parentJobId,
+        ContinueWhen continueWhen,
         EnqueueOptions? options,
         CancellationToken cancellationToken)
     {
@@ -75,10 +112,12 @@ internal sealed class JobClient : IJobClient
             idempotencyKey = options.IdempotencyKey;
         }
 
-        JobRecord job = _jobFactory.Create(descriptor, payload, dueAt, now, queue, idempotencyKey);
+        JobRecord job = _jobFactory.Create(descriptor, payload, dueAt, now, queue, idempotencyKey, recurringJobName: null, parentJobId, continueWhen);
 
         string jobId = await _storage.CreateAsync(job, cancellationToken).ConfigureAwait(false);
-        if (job.State == JobState.Enqueued)
+
+        // A continuation of a finished parent is enqueued at once by the storage.
+        if (job.State is JobState.Enqueued or JobState.Awaiting)
         {
             _signal.Notify();
         }

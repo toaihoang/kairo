@@ -22,10 +22,17 @@ internal sealed class JobFactory
         DateTimeOffset now,
         string? queue = null,
         string? idempotencyKey = null,
-        string? recurringJobName = null)
+        string? recurringJobName = null,
+        string? parentJobId = null,
+        ContinueWhen continueWhen = ContinueWhen.Succeeded)
     {
         JobState state = JobState.Enqueued;
-        if (dueAt > now)
+        if (parentJobId is not null)
+        {
+            // Storage moves it to Enqueued or Cancelled when the parent finishes.
+            state = JobState.Awaiting;
+        }
+        else if (dueAt > now)
         {
             state = JobState.Scheduled;
         }
@@ -52,6 +59,8 @@ internal sealed class JobFactory
             MaxAttempts = maxAttempts,
             IdempotencyKey = idempotencyKey,
             RecurringJobName = recurringJobName,
+            ParentJobId = parentJobId,
+            ContinueWhen = continueWhen,
         };
     }
 

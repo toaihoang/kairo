@@ -22,6 +22,9 @@ public sealed class JobContext
     /// <summary>The recurring job that created this job, or <see langword="null"/>.</summary>
     public string? RecurringJobName { get; init; }
 
+    /// <summary>For a continuation, the job it continued after; otherwise <see langword="null"/>.</summary>
+    public string? ParentJobId { get; init; }
+
     /// <summary>True when a failure of this attempt will not be retried.</summary>
     public bool IsLastAttempt => Attempt >= MaxAttempts;
 }

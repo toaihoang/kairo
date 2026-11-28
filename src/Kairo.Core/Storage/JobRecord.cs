@@ -38,4 +38,10 @@ public sealed record JobRecord
     public DateTimeOffset? CompletedAt { get; init; }
 
     public JobError? LastError { get; init; }
+
+    /// <summary>For a continuation, the job it waits for. Set exactly when the job was created in <see cref="JobState.Awaiting"/>.</summary>
+    public string? ParentJobId { get; init; }
+
+    /// <summary>For a continuation, how the parent must finish for this job to run.</summary>
+    public ContinueWhen ContinueWhen { get; init; }
 }

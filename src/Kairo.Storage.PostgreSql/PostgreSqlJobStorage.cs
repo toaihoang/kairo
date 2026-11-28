@@ -55,11 +55,24 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         if (enlisted is not null)
         {
             NpgsqlConnection connection = GetConnection(enlisted);
-            return await CreateJobAsync(connection, enlisted, job, cancellationToken).ConfigureAwait(false);
+            if (job.State == JobState.Awaiting)
+            {
+                return await CreateContinuationAsync(connection, enlisted, job, cancellationToken).ConfigureAwait(false);
+            }
+
+            return await CreateJobAsync(connection, enlisted, job, reason: null, cancellationToken).ConfigureAwait(false);
         }
 
         await using NpgsqlConnection ownConnection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await CreateJobAsync(ownConnection, transaction: null, job, cancellationToken).ConfigureAwait(false);
+        if (job.State != JobState.Awaiting)
+        {
+            return await CreateJobAsync(ownConnection, transaction: null, job, reason: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using NpgsqlTransaction transaction = await ownConnection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        string jobId = await CreateContinuationAsync(ownConnection, transaction, job, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return jobId;
     }
 
     public async Task<IReadOnlyList<JobRecord>> AcquireAsync(AcquireRequest request, CancellationToken cancellationToken)
@@ -124,30 +137,35 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         }
 
         await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using NpgsqlCommand command = new NpgsqlCommand(_commands.TransitionJob, connection);
-        PostgreSqlParameters.AddText(command, "id", transition.JobId);
-        PostgreSqlParameters.AddText(command, "owner", transition.Owner);
-        PostgreSqlParameters.AddSmallInt(command, "new_state", (int)transition.NewState);
-        PostgreSqlParameters.AddTime(command, "now", transition.Now);
-        PostgreSqlParameters.AddTime(command, "due_at", transition.DueAt);
-        PostgreSqlParameters.AddBoolean(command, "undo_attempt", transition.UndoAttempt);
-        PostgreSqlParameters.AddTime(command, "completed_at", completedAt);
-        PostgreSqlParameters.AddText(command, "reason", transition.Reason);
-        AddErrorParameters(command, transition.Error);
-
-        object? queue = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        if (queue is null)
+        if (!transition.NewState.IsTerminal())
         {
-            // Not processing, or owned by another worker.
+            string? queue = await UpdateTransitionedJobAsync(connection, transaction: null, transition, completedAt, cancellationToken).ConfigureAwait(false);
+            if (queue is null)
+            {
+                // Not processing, or owned by another worker.
+                return false;
+            }
+
+            // A job given back (for example on shutdown) can run on another server at once.
+            if (transition.NewState == JobState.Enqueued)
+            {
+                await NotifyAsync(connection, transaction: null, queue, cancellationToken).ConfigureAwait(false);
+            }
+
+            return true;
+        }
+
+        // A finished job and its continuations change together. Two statements, not one: the first waits
+        // for the row lock of a continuation being created, and the second, with a new snapshot, sees it.
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        string? finishedQueue = await UpdateTransitionedJobAsync(connection, transaction, transition, completedAt, cancellationToken).ConfigureAwait(false);
+        if (finishedQueue is null)
+        {
             return false;
         }
 
-        // A job given back (for example on shutdown) can run on another server at once.
-        if (transition.NewState == JobState.Enqueued)
-        {
-            await NotifyAsync(connection, transaction: null, (string)queue, cancellationToken).ConfigureAwait(false);
-        }
-
+        await ResolveContinuationsAsync(connection, transaction, transition.JobId, transition.NewState, transition.Now, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return true;
     }
 
@@ -266,7 +284,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         string? lastJobId = null;
         foreach (JobRecord job in advance.Jobs)
         {
-            lastJobId = await CreateJobAsync(connection, transaction, job, cancellationToken).ConfigureAwait(false);
+            lastJobId = await CreateJobAsync(connection, transaction, job, reason: null, cancellationToken).ConfigureAwait(false);
         }
 
         await using (NpgsqlCommand command = new NpgsqlCommand(_commands.AdvanceRecurringJob, connection, transaction))
@@ -463,10 +481,111 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
 
     private static void ValidateNewJob(JobRecord job)
     {
-        if (!job.State.IsWaiting())
+        ContinuationRules.ValidateNewJob(job);
+    }
+
+    /// <summary>Updates the job of a transition, and returns its queue, or null when the owner no longer owns it.</summary>
+    private async Task<string?> UpdateTransitionedJobAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction? transaction,
+        JobTransition transition,
+        DateTimeOffset? completedAt,
+        CancellationToken cancellationToken)
+    {
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.TransitionJob, connection, transaction);
+        PostgreSqlParameters.AddText(command, "id", transition.JobId);
+        PostgreSqlParameters.AddText(command, "owner", transition.Owner);
+        PostgreSqlParameters.AddSmallInt(command, "new_state", (int)transition.NewState);
+        PostgreSqlParameters.AddTime(command, "now", transition.Now);
+        PostgreSqlParameters.AddTime(command, "due_at", transition.DueAt);
+        PostgreSqlParameters.AddBoolean(command, "undo_attempt", transition.UndoAttempt);
+        PostgreSqlParameters.AddTime(command, "completed_at", completedAt);
+        PostgreSqlParameters.AddText(command, "reason", transition.Reason);
+        AddErrorParameters(command, transition.Error);
+
+        object? queue = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return (string?)queue;
+    }
+
+    /// <summary>
+    /// Enqueues or cancels the continuations of a job that just finished. Cancelled continuations are
+    /// finished parents too, so the loop goes on with them until no continuation is left to resolve.
+    /// </summary>
+    private async Task ResolveContinuationsAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string parentJobId,
+        JobState parentState,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        List<string> parentIds = new List<string> { parentJobId };
+        HashSet<string> enqueuedQueues = new HashSet<string>(StringComparer.Ordinal);
+
+        while (parentIds.Count > 0)
         {
-            throw new ArgumentException($"A new job must be Scheduled or Enqueued, not {job.State}.", nameof(job));
+            List<string> cancelledIds = new List<string>();
+            await using (NpgsqlCommand command = new NpgsqlCommand(_commands.ResolveContinuations, connection, transaction))
+            {
+                PostgreSqlParameters.AddTextArray(command, "parent_ids", parentIds);
+                PostgreSqlParameters.AddSmallInt(command, "parent_state", (int)parentState);
+                PostgreSqlParameters.AddTime(command, "now", now);
+                PostgreSqlParameters.AddText(command, "outcome", ContinuationRules.DescribeOutcome(parentState));
+
+                await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    string jobId = reader.GetString(0);
+                    JobState state = (JobState)reader.GetInt16(1);
+                    if (state == JobState.Enqueued)
+                    {
+                        enqueuedQueues.Add(reader.GetString(2));
+                    }
+                    else
+                    {
+                        cancelledIds.Add(jobId);
+                    }
+                }
+            }
+
+            parentIds = cancelledIds;
+            parentState = JobState.Cancelled;
         }
+
+        // Sent when the transaction commits.
+        foreach (string queue in enqueuedQueues)
+        {
+            await NotifyAsync(connection, transaction, queue, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Stores a continuation inside <paramref name="transaction"/>, with its parent locked, so the parent
+    /// cannot finish in between: a finished parent resolves the continuation now, and a running parent
+    /// resolves it when it finishes.
+    /// </summary>
+    private async Task<string> CreateContinuationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, JobRecord job, CancellationToken cancellationToken)
+    {
+        object? parentState;
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.LockParentJob, connection, transaction))
+        {
+            PostgreSqlParameters.AddText(command, "id", job.ParentJobId);
+            parentState = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (parentState is null)
+        {
+            throw new ArgumentException($"The parent job '{job.ParentJobId}' was not found.", nameof(job));
+        }
+
+        JobState state = (JobState)(short)parentState;
+        if (!state.IsTerminal())
+        {
+            return await CreateJobAsync(connection, transaction, job, reason: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        (JobRecord resolved, string reason) = ContinuationRules.Resolve(job, state, job.CreatedAt);
+        return await CreateJobAsync(connection, transaction, resolved, reason, cancellationToken).ConfigureAwait(false);
     }
 
     private static void ValidateTransition(JobTransition transition)
@@ -502,7 +621,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
     /// Inserts a job, or returns the id of the job with the same idempotency key.
     /// Notifies the workers when the new job is due now.
     /// </summary>
-    private async Task<string> CreateJobAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, JobRecord job, CancellationToken cancellationToken)
+    private async Task<string> CreateJobAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, JobRecord job, string? reason, CancellationToken cancellationToken)
     {
         object? insertedId;
         await using (NpgsqlCommand command = new NpgsqlCommand(_commands.CreateJob, connection, transaction))
@@ -518,6 +637,10 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
             PostgreSqlParameters.AddInteger(command, "max_attempts", job.MaxAttempts);
             PostgreSqlParameters.AddText(command, "idempotency_key", job.IdempotencyKey);
             PostgreSqlParameters.AddText(command, "recurring_job_name", job.RecurringJobName);
+            PostgreSqlParameters.AddTime(command, "completed_at", job.CompletedAt);
+            PostgreSqlParameters.AddText(command, "parent_job_id", job.ParentJobId);
+            PostgreSqlParameters.AddSmallInt(command, "continue_when", (int)job.ContinueWhen);
+            PostgreSqlParameters.AddText(command, "reason", reason);
 
             try
             {

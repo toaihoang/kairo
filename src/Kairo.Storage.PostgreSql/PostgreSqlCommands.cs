@@ -2,19 +2,27 @@ namespace Kairo.Storage.PostgreSql;
 
 /// <summary>
 /// The SQL text of every storage operation, with the schema name filled in once.
-/// Job states are numbers: 0 = Scheduled, 1 = Enqueued, 2 = Processing.
+/// Job states are numbers: 0 = Scheduled, 1 = Enqueued, 2 = Processing, 3 = Succeeded,
+/// 4 = DeadLettered, 5 = Cancelled, 6 = Awaiting. continue_when: 0 = Succeeded, 1 = DeadLettered, 2 = Finished.
 /// </summary>
 internal sealed class PostgreSqlCommands
 {
     private const string JobColumns = """
         id, name, queue, payload, state, created_at, due_at, attempt, max_attempts,
         idempotency_key, recurring_job_name, lease_owner, lease_expires_at, completed_at,
-        last_error_type, last_error_message, last_error_details
+        last_error_type, last_error_message, last_error_details, parent_job_id, continue_when
         """;
 
     private const string RecurringJobColumns = """
         name, job_name, cron, time_zone_id, queue, payload, misfire, prevent_overlap,
         is_paused, next_run_at, last_job_id, updated_at
+        """;
+
+    // True when a continuation runs after a parent that ended in @parent_state.
+    private const string ContinuationRuns = """
+        (job.continue_when = 2
+         or (job.continue_when = 0 and @parent_state = 3)
+         or (job.continue_when = 1 and @parent_state = 4))
         """;
 
     private const string ServerColumns = "id, name, application_name, queues, worker_count, started_at, heartbeat_at";
@@ -30,15 +38,41 @@ internal sealed class PostgreSqlCommands
             with inserted as (
                 insert into {schema}.jobs ({JobColumns})
                 values (@id, @name, @queue, @payload, @state, @created_at, @due_at, @attempt, @max_attempts,
-                        @idempotency_key, @recurring_job_name, null, null, null, null, null, null)
+                        @idempotency_key, @recurring_job_name, null, null, @completed_at, null, null, null,
+                        @parent_job_id, @continue_when)
                 on conflict (idempotency_key) where idempotency_key is not null do nothing
                 returning id, state, created_at
             ),
             history as (
-                insert into {schema}.job_history (job_id, at, state)
-                select id, created_at, state from inserted
+                insert into {schema}.job_history (job_id, at, state, reason)
+                select id, created_at, state, @reason from inserted
             )
             select id from inserted
+            """;
+
+        // Locks the parent of a new continuation until the transaction ends. The parent's
+        // transition waits for this lock, so it sees the continuation once it is committed.
+        LockParentJob = $"select state from {schema}.jobs where id = @id for update";
+
+        // Enqueues or cancels the awaiting continuations of parents that ended in @parent_state.
+        // Returns the changed jobs, so cancelled ones can resolve their own continuations.
+        ResolveContinuations = $"""
+            with resolved as (
+                update {schema}.jobs as job
+                set state = case when {ContinuationRuns} then 1 else 5 end,
+                    due_at = case when {ContinuationRuns} then @now else job.due_at end,
+                    completed_at = case when {ContinuationRuns} then null else @now end
+                where job.parent_job_id = any(@parent_ids) and job.state = 6
+                returning job.id, job.state, job.queue, job.parent_job_id
+            ),
+            history as (
+                insert into {schema}.job_history (job_id, at, state, reason)
+                select id, @now, state,
+                       case when state = 1 then 'Parent job ' || parent_job_id || ' ' || @outcome || '.'
+                            else 'Cancelled: parent job ' || parent_job_id || ' ' || @outcome || '.' end
+                from resolved
+            )
+            select id, state, queue from resolved
             """;
 
         FindJobIdByIdempotencyKey = $"select id from {schema}.jobs where idempotency_key = @idempotency_key";
@@ -218,6 +252,10 @@ internal sealed class PostgreSqlCommands
     public string CreateJob { get; }
 
     public string FindJobIdByIdempotencyKey { get; }
+
+    public string LockParentJob { get; }
+
+    public string ResolveContinuations { get; }
 
     public string AcquireJobs { get; }
 

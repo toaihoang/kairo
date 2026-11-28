@@ -13,6 +13,7 @@ internal sealed class JobExecutor
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly JobRegistry _registry;
     private readonly IJobStorage _storage;
+    private readonly JobSignal _signal;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<JobExecutor> _logger;
 
@@ -20,12 +21,14 @@ internal sealed class JobExecutor
         IServiceScopeFactory scopeFactory,
         JobRegistry registry,
         IJobStorage storage,
+        JobSignal signal,
         TimeProvider timeProvider,
         ILogger<JobExecutor> logger)
     {
         _scopeFactory = scopeFactory;
         _registry = registry;
         _storage = storage;
+        _signal = signal;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -107,6 +110,7 @@ internal sealed class JobExecutor
             MaxAttempts = job.MaxAttempts,
             ScheduledAt = job.DueAt,
             RecurringJobName = job.RecurringJobName,
+            ParentJobId = job.ParentJobId,
         };
     }
 
@@ -234,6 +238,13 @@ internal sealed class JobExecutor
         if (!recorded)
         {
             Log.TransitionRejected(_logger, transition.JobId);
+            return;
+        }
+
+        // A finished job may have released continuations; let idle workers look for them now.
+        if (transition.NewState.IsTerminal())
+        {
+            _signal.Notify();
         }
     }
 }

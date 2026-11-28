@@ -3,6 +3,8 @@ namespace Kairo;
 /// <summary>
 /// The life cycle of a job:
 /// <c>Scheduled → Enqueued → Processing → Succeeded | Scheduled (retry) | DeadLettered | Cancelled</c>.
+/// A continuation starts in <see cref="Awaiting"/> and moves to <see cref="Enqueued"/> or
+/// <see cref="Cancelled"/> when its parent job finishes.
 /// </summary>
 public enum JobState
 {
@@ -23,6 +25,9 @@ public enum JobState
 
     /// <summary>Cancelled before it finished. Terminal.</summary>
     Cancelled = 5,
+
+    /// <summary>A continuation waiting for its parent job to finish. Workers never take it.</summary>
+    Awaiting = 6,
 }
 
 public static class JobStateExtensions

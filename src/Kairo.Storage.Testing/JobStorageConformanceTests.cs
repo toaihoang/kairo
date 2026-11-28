@@ -542,6 +542,233 @@ public abstract class JobStorageConformanceTests
         Assert.Single(await storage.AcquireAsync(Request("rescuer", now: afterTheLease), CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Continuation_WaitsForItsParent_AndIsEnqueuedWhenTheParentSucceeds()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("parent"), CancellationToken.None);
+        await storage.AcquireAsync(Request("worker", queue: "parent"), CancellationToken.None);
+
+        await storage.CreateAsync(NewContinuation("child", "parent", ContinueWhen.Succeeded), CancellationToken.None);
+
+        JobRecord waiting = await GetRequiredAsync(storage, "child");
+        Assert.Equal(JobState.Awaiting, waiting.State);
+        Assert.Equal("parent", waiting.ParentJobId);
+        Assert.Equal(ContinueWhen.Succeeded, waiting.ContinueWhen);
+        Assert.Empty(await storage.AcquireAsync(Request("worker", now: Now.AddHours(1), queue: "child"), CancellationToken.None));
+
+        DateTimeOffset finishedAt = Now.AddSeconds(10);
+        await storage.TransitionAsync(Succeeded("parent", "worker", finishedAt), CancellationToken.None);
+
+        JobRecord released = await GetRequiredAsync(storage, "child");
+        Assert.Equal(JobState.Enqueued, released.State);
+        Assert.Equal(finishedAt, released.DueAt);
+        Assert.Equal("child", Assert.Single(await storage.AcquireAsync(Request("worker", now: finishedAt, queue: "child"), CancellationToken.None)).Id);
+
+        IReadOnlyList<JobHistoryEntry> history = await storage.GetHistoryAsync("child", CancellationToken.None);
+        Assert.Equal(new[] { JobState.Awaiting, JobState.Enqueued, JobState.Processing }, history.Select(entry => entry.State));
+        Assert.Equal(ContinuationRules.ReleasedReason("parent", JobState.Succeeded), history[1].Reason);
+        Assert.Equal(finishedAt, history[1].At);
+    }
+
+    [Theory]
+    [InlineData(ContinueWhen.Succeeded, JobState.Succeeded, JobState.Enqueued)]
+    [InlineData(ContinueWhen.Succeeded, JobState.DeadLettered, JobState.Cancelled)]
+    [InlineData(ContinueWhen.Succeeded, JobState.Cancelled, JobState.Cancelled)]
+    [InlineData(ContinueWhen.DeadLettered, JobState.DeadLettered, JobState.Enqueued)]
+    [InlineData(ContinueWhen.DeadLettered, JobState.Succeeded, JobState.Cancelled)]
+    [InlineData(ContinueWhen.Finished, JobState.Succeeded, JobState.Enqueued)]
+    [InlineData(ContinueWhen.Finished, JobState.DeadLettered, JobState.Enqueued)]
+    [InlineData(ContinueWhen.Finished, JobState.Cancelled, JobState.Enqueued)]
+    public async Task Continuation_FollowsItsCondition_WhenTheParentFinishes(ContinueWhen continueWhen, JobState parentOutcome, JobState expected)
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("parent"), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("child", "parent", continueWhen), CancellationToken.None);
+
+        DateTimeOffset finishedAt = Now.AddSeconds(10);
+        await FinishAsync(storage, "parent", parentOutcome, finishedAt);
+
+        JobRecord child = await GetRequiredAsync(storage, "child");
+        Assert.Equal(expected, child.State);
+        if (expected == JobState.Cancelled)
+        {
+            Assert.Equal(finishedAt, child.CompletedAt);
+            IReadOnlyList<JobHistoryEntry> history = await storage.GetHistoryAsync("child", CancellationToken.None);
+            Assert.Equal(ContinuationRules.CancelledReason("parent", parentOutcome), history[history.Count - 1].Reason);
+        }
+        else
+        {
+            Assert.Null(child.CompletedAt);
+        }
+    }
+
+    [Fact]
+    public async Task Continuation_IsNotReleased_WhenTheParentIsOnlyRetried()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("parent"), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("child", "parent", ContinueWhen.Finished), CancellationToken.None);
+        await storage.AcquireAsync(Request("worker", queue: "parent"), CancellationToken.None);
+
+        JobTransition retry = new JobTransition { JobId = "parent", Owner = "worker", NewState = JobState.Scheduled, Now = Now, DueAt = Now.AddMinutes(1) };
+        await storage.TransitionAsync(retry, CancellationToken.None);
+
+        Assert.Equal(JobState.Awaiting, (await GetRequiredAsync(storage, "child")).State);
+    }
+
+    [Fact]
+    public async Task CancelledContinuation_ResolvesItsOwnContinuations_AsACancelledParent()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("a"), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("b", "a", ContinueWhen.Succeeded), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("c", "b", ContinueWhen.Succeeded), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("d", "b", ContinueWhen.Finished), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("e", "b", ContinueWhen.DeadLettered), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("f", "c", ContinueWhen.Finished), CancellationToken.None);
+
+        await FinishAsync(storage, "a", JobState.DeadLettered, Now);
+
+        Assert.Equal(JobState.Cancelled, (await GetRequiredAsync(storage, "b")).State);
+        Assert.Equal(JobState.Cancelled, (await GetRequiredAsync(storage, "c")).State);
+        Assert.Equal(JobState.Enqueued, (await GetRequiredAsync(storage, "d")).State);
+        Assert.Equal(JobState.Cancelled, (await GetRequiredAsync(storage, "e")).State);
+        Assert.Equal(JobState.Enqueued, (await GetRequiredAsync(storage, "f")).State);
+
+        IReadOnlyList<JobHistoryEntry> historyOfD = await storage.GetHistoryAsync("d", CancellationToken.None);
+        Assert.Equal(ContinuationRules.ReleasedReason("b", JobState.Cancelled), historyOfD[historyOfD.Count - 1].Reason);
+    }
+
+    [Fact]
+    public async Task ContinuationOfAContinuation_WaitsUntilItsOwnParentRan()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("a"), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("b", "a", ContinueWhen.Succeeded), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("c", "b", ContinueWhen.Succeeded), CancellationToken.None);
+
+        await FinishAsync(storage, "a", JobState.Succeeded, Now);
+        Assert.Equal(JobState.Enqueued, (await GetRequiredAsync(storage, "b")).State);
+        Assert.Equal(JobState.Awaiting, (await GetRequiredAsync(storage, "c")).State);
+
+        await FinishAsync(storage, "b", JobState.Succeeded, Now.AddSeconds(5));
+        Assert.Equal(JobState.Enqueued, (await GetRequiredAsync(storage, "c")).State);
+    }
+
+    [Fact]
+    public async Task Continuation_OfAFinishedParent_IsResolvedWhenItIsCreated()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("parent"), CancellationToken.None);
+        await FinishAsync(storage, "parent", JobState.Succeeded, Now);
+
+        DateTimeOffset createdAt = Now.AddMinutes(1);
+        await storage.CreateAsync(NewContinuation("runs", "parent", ContinueWhen.Succeeded) with { CreatedAt = createdAt, DueAt = createdAt }, CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("skipped", "parent", ContinueWhen.DeadLettered) with { CreatedAt = createdAt, DueAt = createdAt }, CancellationToken.None);
+
+        JobRecord runs = await GetRequiredAsync(storage, "runs");
+        Assert.Equal(JobState.Enqueued, runs.State);
+        Assert.Equal("runs", Assert.Single(await storage.AcquireAsync(Request("worker", now: createdAt, queue: "runs"), CancellationToken.None)).Id);
+
+        JobRecord skipped = await GetRequiredAsync(storage, "skipped");
+        Assert.Equal(JobState.Cancelled, skipped.State);
+        Assert.Equal(createdAt, skipped.CompletedAt);
+
+        JobHistoryEntry created = Assert.Single(await storage.GetHistoryAsync("skipped", CancellationToken.None));
+        Assert.Equal(JobState.Cancelled, created.State);
+        Assert.Equal(ContinuationRules.CancelledReason("parent", JobState.Succeeded), created.Reason);
+    }
+
+    [Fact]
+    public async Task Continuation_OfAMissingParent_Throws_AndStoresNothing()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateAsync(NewContinuation("child", "missing", ContinueWhen.Succeeded), CancellationToken.None));
+
+        Assert.Null(await storage.GetAsync("child", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Create_AwaitingWithoutAParent_OrAParentWithoutAwaiting_Throws()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("parent"), CancellationToken.None);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateAsync(NewJob("orphan", Now, state: JobState.Awaiting), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateAsync(NewJob("enqueued", Now) with { ParentJobId = "parent" }, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Continuation_WithAnExistingIdempotencyKey_ReturnsTheExistingId()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("parent"), CancellationToken.None);
+
+        string first = await storage.CreateAsync(NewContinuation("first", "parent", ContinueWhen.Succeeded) with { IdempotencyKey = "key" }, CancellationToken.None);
+        string second = await storage.CreateAsync(NewContinuation("second", "parent", ContinueWhen.Succeeded) with { IdempotencyKey = "key" }, CancellationToken.None);
+
+        Assert.Equal("first", first);
+        Assert.Equal("first", second);
+        Assert.Null(await storage.GetAsync("second", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Continuations_CreatedWhileTheirParentFinishes_AreNeverLeftAwaiting()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+
+        for (int round = 0; round < 10; round++)
+        {
+            string parentId = "parent-" + round;
+            await storage.CreateAsync(OwnQueueJob(parentId), CancellationToken.None);
+            await storage.AcquireAsync(Request("worker", queue: parentId), CancellationToken.None);
+
+            List<Task> work = new List<Task>();
+            for (int i = 0; i < 10; i++)
+            {
+                JobRecord continuation = NewContinuation(parentId + "-child-" + i, parentId, ContinueWhen.Succeeded);
+                work.Add(Task.Run(() => storage.CreateAsync(continuation, CancellationToken.None)));
+            }
+
+            work.Add(Task.Run(() => storage.TransitionAsync(Succeeded(parentId, "worker", Now), CancellationToken.None)));
+            await Task.WhenAll(work);
+
+            for (int i = 0; i < 10; i++)
+            {
+                JobRecord child = await GetRequiredAsync(storage, parentId + "-child-" + i);
+                Assert.Equal(JobState.Enqueued, child.State);
+            }
+        }
+    }
+
+    /// <summary>A job in a queue of its own, named after it, so <see cref="FinishAsync"/> takes exactly this job.</summary>
+    protected static JobRecord OwnQueueJob(string id)
+    {
+        return NewJob(id, Now, queue: id);
+    }
+
+    /// <summary>A continuation in a queue of its own, named after it.</summary>
+    protected static JobRecord NewContinuation(string id, string parentJobId, ContinueWhen continueWhen)
+    {
+        return NewJob(id, Now, state: JobState.Awaiting, queue: id) with
+        {
+            ParentJobId = parentJobId,
+            ContinueWhen = continueWhen,
+        };
+    }
+
+    /// <summary>Takes a due job from its own queue and finishes it in <paramref name="state"/>.</summary>
+    protected static async Task FinishAsync(IJobStorage storage, string jobId, JobState state, DateTimeOffset at)
+    {
+        JobRecord taken = Assert.Single(await storage.AcquireAsync(Request("finisher", now: at, queue: jobId), CancellationToken.None));
+        Assert.Equal(jobId, taken.Id);
+
+        JobTransition finish = new JobTransition { JobId = jobId, Owner = "finisher", NewState = state, Now = at };
+        Assert.True(await storage.TransitionAsync(finish, CancellationToken.None));
+    }
+
     protected static ServerRecord NewServer(string id, DateTimeOffset heartbeatAt)
     {
         return new ServerRecord

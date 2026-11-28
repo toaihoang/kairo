@@ -12,10 +12,18 @@ namespace Kairo.Storage;
 public interface IJobStorage
 {
     /// <summary>
-    /// Stores a new job in the <see cref="JobState.Scheduled"/> or <see cref="JobState.Enqueued"/> state.
+    /// Stores a new job in the <see cref="JobState.Scheduled"/> or <see cref="JobState.Enqueued"/> state,
+    /// or a continuation in the <see cref="JobState.Awaiting"/> state with <see cref="JobRecord.ParentJobId"/>.
     /// When <see cref="JobRecord.IdempotencyKey"/> matches an existing job, nothing is stored
     /// and the existing job's id is returned.
     /// </summary>
+    /// <remarks>
+    /// A continuation whose parent has already finished is resolved at once with
+    /// <see cref="ContinuationRules.Resolve"/> (at <see cref="JobRecord.CreatedAt"/>). Checking the parent and
+    /// storing the continuation must be atomic with the parent's <see cref="TransitionAsync"/>, so that a
+    /// continuation is never left awaiting a parent that has finished.
+    /// Throws <see cref="ArgumentException"/> when the parent does not exist.
+    /// </remarks>
     Task<string> CreateAsync(JobRecord job, CancellationToken cancellationToken);
 
     /// <summary>
@@ -40,6 +48,11 @@ public interface IJobStorage
     /// Moves a <see cref="JobState.Processing"/> job to its next state and clears the lease.
     /// Returns false, and changes nothing, when <see cref="JobTransition.Owner"/> no longer owns the job.
     /// </summary>
+    /// <remarks>
+    /// When the new state is terminal, the job's awaiting continuations are resolved in the same atomic
+    /// operation with <see cref="ContinuationRules.Resolve"/> (at <see cref="JobTransition.Now"/>), and a
+    /// cancelled continuation resolves its own continuations the same way, as a parent that was cancelled.
+    /// </remarks>
     Task<bool> TransitionAsync(JobTransition transition, CancellationToken cancellationToken);
 
     Task<JobRecord?> GetAsync(string jobId, CancellationToken cancellationToken);

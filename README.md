@@ -2,7 +2,7 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), and PostgreSQL storage (phase 3), and multi-server coordination (phase 4).
+> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4) and continuation jobs (phase 5).
 
 ## Quick start
 ```csharp
@@ -24,6 +24,23 @@ builder.Services.AddKairo(builder.Configuration.GetSection("Kairo"), kairo => ka
 await jobs.EnqueueAsync<SendEmailJob, Email>(new Email("a@b.c"));
 await jobs.ScheduleAsync<SendEmailJob, Email>(new Email("a@b.c"), TimeSpan.FromMinutes(5));
 ```
+
+## Continuations
+A continuation waits in the `Awaiting` state until its parent job finishes, then runs or is cancelled:
+
+```csharp
+string orderJob = await jobs.EnqueueAsync<ProcessOrderJob, OrderId>(orderId);
+string invoiceJob = await jobs.ContinueWithAsync<SendInvoiceJob, OrderId>(orderJob, orderId);                  // after it succeeded
+await jobs.ContinueWithAsync<RefundJob, OrderId>(orderJob, orderId, ContinueWhen.DeadLettered);                  // after it failed for good
+await jobs.ContinueWithAsync<ArchiveOrderJob, OrderId>(invoiceJob, orderId, ContinueWhen.Finished);              // after the invoice, either way
+```
+
+- **The condition decides:** `Succeeded` (the default), `DeadLettered` or `Finished` (any outcome). A continuation whose condition is not met is `Cancelled`.
+- **Cancellation cascades.** A cancelled continuation counts as a cancelled parent for its own continuations: those waiting for `Succeeded` are cancelled too, and those waiting for `Finished` run.
+- **A retry is not the end.** A parent that fails and is retried keeps its continuations waiting.
+- **A finished parent decides at once.** A continuation of a job that has already finished is enqueued or cancelled when it is created.
+- **Safe against races.** Creating a continuation and finishing its parent are atomic with each other in every storage, so a continuation is never left waiting for a parent that has already finished. With PostgreSQL, the continuation's transaction locks the parent's row until it commits.
+- The job can read its parent's id from `JobContext.ParentJobId`.
 
 A job is a class from dependency injection; a new scope is created for every run:
 
@@ -130,7 +147,7 @@ Servers that share one storage coordinate through it; there is nothing else to s
 - **Keep the server clocks in sync (NTP).** Leases, heartbeats and leadership compare times written by different servers.
 
 ## Writing a storage provider
-Implement `IJobStorage` (jobs, recurring jobs, locks and the server registry), then run the shared conformance tests from `Kairo.Storage.Testing` against it:
+Implement `IJobStorage` (jobs, continuations, recurring jobs, locks and the server registry; `ContinuationRules` holds the shared continuation logic), then run the shared conformance tests from `Kairo.Storage.Testing` against it:
 
 ```csharp
 public class MyStorageConformanceTests : JobStorageConformanceTests
