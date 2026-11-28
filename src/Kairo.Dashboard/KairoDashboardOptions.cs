@@ -14,6 +14,12 @@ public sealed class KairoDashboardOptions
     public bool LocalRequestsOnly { get; set; } = true;
 
     /// <summary>
+    /// When true, the dashboard only shows: the buttons that requeue jobs and run, pause or resume recurring
+    /// jobs are hidden, and their requests get 403.
+    /// </summary>
+    public bool ReadOnly { get; set; }
+
+    /// <summary>
     /// When true, job pages show payloads. Off by default, because payloads often hold personal data
     /// such as email addresses.
     /// </summary>

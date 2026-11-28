@@ -54,6 +54,9 @@ internal sealed class DashboardPages
         dd { margin: 0; }
         .pager { margin-top: 12px; display: flex; gap: 16px; }
         form.filter { margin-bottom: 12px; }
+        form.action { display: inline; margin: 0 4px 0 0; }
+        button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: pointer; }
+        button:hover { border-color: var(--accent); }
         input { font: inherit; padding: 2px 6px; }
         """;
 
@@ -166,6 +169,10 @@ internal sealed class DashboardPages
         Html html = new Html();
         BeginPage(html, "Job " + job.Id, refreshSeconds: null);
         html.Raw("<h1>").Text(job.Name).Raw(" ").Raw(StateBadge(job.State)).Raw("</h1>");
+        if (!_options.ReadOnly && (job.State == JobState.DeadLettered || job.State == JobState.Cancelled))
+        {
+            ActionButton(html, JobUrl(job.Id) + "/requeue", "Run again");
+        }
 
         html.Raw("<dl>");
         Field(html, "Id").Text(job.Id).Raw("</dd>");
@@ -275,6 +282,8 @@ internal sealed class DashboardPages
         return url;
     }
 
+    public string OverviewUrl => _basePath + "/";
+
     public string JobUrl(string jobId)
     {
         return _basePath + "/jobs/" + Uri.EscapeDataString(jobId);
@@ -299,6 +308,12 @@ internal sealed class DashboardPages
         }
 
         return "succeeds";
+    }
+
+    /// <summary>A button that posts to <paramref name="action"/>; the endpoint redirects back to a page.</summary>
+    private static void ActionButton(Html html, string action, string label)
+    {
+        html.Raw("<form class=\"action\" method=\"post\" action=\"").Text(action).Raw("\"><button type=\"submit\">").Text(label).Raw("</button></form>");
     }
 
     private static Html Field(Html html, string name)
@@ -415,7 +430,13 @@ internal sealed class DashboardPages
             return;
         }
 
-        html.Raw("<table><thead><tr><th>Name</th><th>Job</th><th>Schedule</th><th>Time zone</th><th>Next run</th><th>Last job</th></tr></thead><tbody>");
+        html.Raw("<table><thead><tr><th>Name</th><th>Job</th><th>Schedule</th><th>Time zone</th><th>Next run</th><th>Last job</th>");
+        if (!_options.ReadOnly)
+        {
+            html.Raw("<th></th>");
+        }
+
+        html.Raw("</tr></thead><tbody>");
         foreach (RecurringJobRecord recurring in recurringJobs)
         {
             html.Raw("<tr><td>").Text(recurring.Name);
@@ -431,7 +452,25 @@ internal sealed class DashboardPages
                 html.Link(JobUrl(recurring.LastJobId), recurring.LastJobId);
             }
 
-            html.Raw("</td></tr>");
+            html.Raw("</td>");
+            if (!_options.ReadOnly)
+            {
+                string recurringUrl = _basePath + "/recurring/" + Uri.EscapeDataString(recurring.Name);
+                html.Raw("<td>");
+                ActionButton(html, recurringUrl + "/trigger", "Run now");
+                if (recurring.IsPaused)
+                {
+                    ActionButton(html, recurringUrl + "/resume", "Resume");
+                }
+                else
+                {
+                    ActionButton(html, recurringUrl + "/pause", "Pause");
+                }
+
+                html.Raw("</td>");
+            }
+
+            html.Raw("</tr>");
         }
 
         html.Raw("</tbody></table>");

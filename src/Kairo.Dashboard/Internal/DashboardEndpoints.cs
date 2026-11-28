@@ -26,7 +26,34 @@ internal static class DashboardEndpoints
         group.MapGet("/", Guard(options, routePrefix, OverviewAsync));
         group.MapGet("/jobs", Guard(options, routePrefix, JobsAsync));
         group.MapGet("/jobs/{id}", Guard(options, routePrefix, JobAsync));
+        group.MapPost("/jobs/{id}/requeue", GuardAction(options, routePrefix, RequeueAsync));
+        group.MapPost("/recurring/{name}/trigger", GuardAction(options, routePrefix, TriggerAsync));
+        group.MapPost("/recurring/{name}/pause", GuardAction(options, routePrefix, PauseAsync));
+        group.MapPost("/recurring/{name}/resume", GuardAction(options, routePrefix, ResumeAsync));
         return group;
+    }
+
+    /// <summary>
+    /// True when the browser says the request comes from a dashboard page: Sec-Fetch-Site is "same-origin", or,
+    /// from browsers that do not send it, Origin is this site. A form that another site posts here is refused,
+    /// so the actions need no antiforgery token.
+    /// </summary>
+    public static bool IsSameOrigin(HttpContext context)
+    {
+        string? fetchSite = context.Request.Headers["Sec-Fetch-Site"];
+        if (!string.IsNullOrEmpty(fetchSite))
+        {
+            return string.Equals(fetchSite, "same-origin", StringComparison.OrdinalIgnoreCase);
+        }
+
+        string? origin = context.Request.Headers.Origin;
+        if (string.IsNullOrEmpty(origin))
+        {
+            return false;
+        }
+
+        string expected = context.Request.Scheme + "://" + context.Request.Host.Value;
+        return string.Equals(origin, expected, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -72,6 +99,127 @@ internal static class DashboardEndpoints
             DashboardPages pages = new DashboardPages(options, BasePath(context, routePrefix));
             await handler(context, pages, options).ConfigureAwait(false);
         };
+    }
+
+    /// <summary>The checks of every page, then, for an action, the read-only option and the origin of the request.</summary>
+    private static RequestDelegate GuardAction(KairoDashboardOptions options, string routePrefix, Func<HttpContext, DashboardPages, KairoDashboardOptions, Task> handler)
+    {
+        return Guard(options, routePrefix, async (context, pages, guardedOptions) =>
+        {
+            if (guardedOptions.ReadOnly)
+            {
+                await WriteTextAsync(context, StatusCodes.Status403Forbidden, "The Kairo dashboard is read-only.").ConfigureAwait(false);
+                return;
+            }
+
+            if (!IsSameOrigin(context))
+            {
+                await WriteTextAsync(context, StatusCodes.Status403Forbidden, "The request does not come from a dashboard page, so it is refused.").ConfigureAwait(false);
+                return;
+            }
+
+            await handler(context, pages, guardedOptions).ConfigureAwait(false);
+        });
+    }
+
+    private static async Task RequeueAsync(HttpContext context, DashboardPages pages, KairoDashboardOptions options)
+    {
+        string jobId = (string)context.Request.RouteValues["id"]!;
+        IJobStorage storage = context.RequestServices.GetRequiredService<IJobStorage>();
+        IJobClient client = context.RequestServices.GetRequiredService<IJobClient>();
+
+        if (await storage.GetAsync(jobId, context.RequestAborted).ConfigureAwait(false) is null)
+        {
+            await WriteTextAsync(context, StatusCodes.Status404NotFound, "No job has this id.").ConfigureAwait(false);
+            return;
+        }
+
+        string reason = "Requeued from the dashboard" + ByUser(context) + ".";
+        bool requeued = await client.RequeueAsync(jobId, reason, context.RequestAborted).ConfigureAwait(false);
+        if (!requeued)
+        {
+            await WriteTextAsync(context, StatusCodes.Status409Conflict, "Only dead-lettered or cancelled jobs can be run again.").ConfigureAwait(false);
+            return;
+        }
+
+        RedirectTo(context, pages.JobUrl(jobId));
+    }
+
+    private static async Task TriggerAsync(HttpContext context, DashboardPages pages, KairoDashboardOptions options)
+    {
+        string name = (string)context.Request.RouteValues["name"]!;
+        IJobClient client = context.RequestServices.GetRequiredService<IJobClient>();
+
+        string jobId;
+        try
+        {
+            jobId = await client.TriggerRecurringJobAsync(name, context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (ArgumentException)
+        {
+            await WriteTextAsync(context, StatusCodes.Status404NotFound, "This application has no recurring job with this name.").ConfigureAwait(false);
+            return;
+        }
+        catch (InvalidOperationException ex)
+        {
+            await WriteTextAsync(context, StatusCodes.Status409Conflict, ex.Message).ConfigureAwait(false);
+            return;
+        }
+
+        RedirectTo(context, pages.JobUrl(jobId));
+    }
+
+    private static Task PauseAsync(HttpContext context, DashboardPages pages, KairoDashboardOptions options)
+    {
+        return SetPausedAsync(context, pages, isPaused: true);
+    }
+
+    private static Task ResumeAsync(HttpContext context, DashboardPages pages, KairoDashboardOptions options)
+    {
+        return SetPausedAsync(context, pages, isPaused: false);
+    }
+
+    private static async Task SetPausedAsync(HttpContext context, DashboardPages pages, bool isPaused)
+    {
+        string name = (string)context.Request.RouteValues["name"]!;
+        IJobClient client = context.RequestServices.GetRequiredService<IJobClient>();
+
+        bool changed;
+        if (isPaused)
+        {
+            changed = await client.PauseRecurringJobAsync(name, context.RequestAborted).ConfigureAwait(false);
+        }
+        else
+        {
+            changed = await client.ResumeRecurringJobAsync(name, context.RequestAborted).ConfigureAwait(false);
+        }
+
+        if (!changed)
+        {
+            await WriteTextAsync(context, StatusCodes.Status404NotFound, "No recurring job has this name.").ConfigureAwait(false);
+            return;
+        }
+
+        RedirectTo(context, pages.OverviewUrl);
+    }
+
+    /// <summary>" by {name}" for a signed-in user, so the job history shows who acted; otherwise nothing.</summary>
+    private static string ByUser(HttpContext context)
+    {
+        string? name = context.User.Identity?.Name;
+        if (context.User.Identity?.IsAuthenticated == true && !string.IsNullOrEmpty(name))
+        {
+            return " by " + name;
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>303 See Other: after a form post, the browser loads the page with a GET.</summary>
+    private static void RedirectTo(HttpContext context, string url)
+    {
+        context.Response.StatusCode = StatusCodes.Status303SeeOther;
+        context.Response.Headers.Location = url;
     }
 
     private static async Task OverviewAsync(HttpContext context, DashboardPages pages, KairoDashboardOptions options)

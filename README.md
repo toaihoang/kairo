@@ -2,7 +2,7 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a read-only dashboard (phase 7), and retention of finished jobs (phase 8).
+> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a dashboard (phase 7), retention of finished jobs (phase 8), and managing jobs from code and the dashboard (phase 9).
 
 ## Quick start
 ```csharp
@@ -62,6 +62,17 @@ public sealed class SendEmailJob : IJob<Email>
 ```
 
 Delivery is at-least-once: after a crash, a job can run again, so make jobs idempotent.
+
+## Managing jobs
+```csharp
+await jobs.RequeueAsync(jobId, reason: "Fixed the SMTP settings");   // run a dead-lettered or cancelled job again
+string runId = await jobs.TriggerRecurringJobAsync("nightly-report"); // an extra occurrence now; the schedule stays
+await jobs.PauseRecurringJobAsync("nightly-report");                 // no occurrences until resumed
+await jobs.ResumeRecurringJobAsync("nightly-report");                // missed occurrences follow the misfire policy
+```
+
+- **Requeue** starts the job again from its first attempt and keeps its last error. Continuations that it already resolved are not run again.
+- **A pause** lasts across restarts, until the recurring job's schedule changes.
 
 ## Registering jobs with `[Job]`
 Reference `Kairo.SourceGenerator` and mark job classes with `[Job]`. The generator writes an `AddKairoJobs()` method that registers all of them, and creates each job by calling its constructor directly, with no reflection:
@@ -197,7 +208,7 @@ app.MapHealthChecks("/health");
 - **No server in this process** (an app that only creates jobs): the check asks the storage directly.
 
 ## Dashboard
-`Kairo.Dashboard` adds a read-only web dashboard to an ASP.NET Core app:
+`Kairo.Dashboard` adds a web dashboard to an ASP.NET Core app:
 
 ```csharp
 app.MapKairoDashboard("/kairo");
@@ -206,6 +217,7 @@ app.MapKairoDashboard("/kairo");
 - **Overview:** job counts per state and queue (every count links to its jobs), the servers with their heartbeats and leader, and the recurring jobs.
 - **Jobs:** the jobs of a state and queue, newest first, page by page.
 - **Job:** every field, the last error with its stack trace, the full history, the parent job and the continuations.
+- **Actions:** *Run again* on dead-lettered and cancelled jobs; *Run now*, *Pause* and *Resume* on recurring jobs. The job history records who requeued a job when the user is signed in. Set `ReadOnly = true` to remove the actions.
 
 It is safe by default:
 
@@ -218,10 +230,11 @@ It is safe by default:
 
   Behind a reverse proxy on the same machine, every request looks local: use the forwarded headers middleware, or authorization.
 - **Payloads are hidden** unless `ShowPayloads` is on, because they often hold personal data.
+- **Cross-site requests are refused.** The actions are form posts that must come from a dashboard page: `Sec-Fetch-Site: same-origin`, or a matching `Origin` from browsers without it. Another site cannot make a signed-in user's browser trigger them, and no antiforgery setup is needed.
 - **No scripts.** The pages are server-rendered HTML. Every value from storage is HTML-encoded, and a Content Security Policy blocks scripts and framing.
 - **Native AOT:** the endpoints are plain request delegates, so the dashboard works in AOT apps. CI checks this with the AOT sample.
 
-Options: `LocalRequestsOnly`, `ShowPayloads`, `PageSize` (50, at most 200), `RefreshInterval` (the overview reloads every 10 seconds; `TimeSpan.Zero` turns it off) and `Title`.
+Options: `LocalRequestsOnly`, `ReadOnly`, `ShowPayloads`, `PageSize` (50, at most 200), `RefreshInterval` (the overview reloads every 10 seconds; `TimeSpan.Zero` turns it off) and `Title`.
 
 ## Writing a storage provider
 Implement `IJobStorage` (jobs, continuations, recurring jobs, locks, the server registry, listing and retention; `ContinuationRules` holds the shared continuation logic), then run the shared conformance tests from `Kairo.Storage.Testing` against it:

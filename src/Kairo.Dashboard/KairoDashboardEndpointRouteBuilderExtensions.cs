@@ -9,8 +9,9 @@ namespace Microsoft.AspNetCore.Builder;
 public static class KairoDashboardEndpointRouteBuilderExtensions
 {
     /// <summary>
-    /// Maps the read-only Kairo dashboard under <paramref name="routePrefix"/>: an overview of queues,
-    /// servers and recurring jobs, the job list by state and queue, and each job with its history.
+    /// Maps the Kairo dashboard under <paramref name="routePrefix"/>: an overview of queues,
+    /// servers and recurring jobs, the job list by state and queue, each job with its history, and actions
+    /// that requeue jobs and run, pause or resume recurring jobs (unless <see cref="KairoDashboardOptions.ReadOnly"/>).
     /// </summary>
     /// <remarks>
     /// By default only local requests are served (<see cref="KairoDashboardOptions.LocalRequestsOnly"/>).

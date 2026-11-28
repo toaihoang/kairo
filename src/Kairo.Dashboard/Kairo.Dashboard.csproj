@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <Description>An embedded, read-only web dashboard for Kairo: job counts per queue and state, jobs with their history, recurring jobs and servers.</Description>
+    <Description>An embedded web dashboard for Kairo: job counts per queue and state, jobs with their history, recurring jobs and servers, and actions to requeue jobs and run, pause or resume recurring jobs.</Description>
   </PropertyGroup>
 
   <ItemGroup>

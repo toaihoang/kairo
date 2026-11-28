@@ -478,6 +478,43 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<bool> RequeueAsync(string jobId, DateTimeOffset now, string reason, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reason);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        object? queue;
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.RequeueJob, connection))
+        {
+            PostgreSqlParameters.AddText(command, "id", jobId);
+            PostgreSqlParameters.AddTime(command, "now", now);
+            PostgreSqlParameters.AddText(command, "reason", reason);
+            queue = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (queue is null)
+        {
+            return false;
+        }
+
+        // The job is due now; wake the workers of every server.
+        await NotifyAsync(connection, transaction: null, (string)queue, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<bool> SetRecurringPausedAsync(string name, bool isPaused, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.SetRecurringPaused, connection);
+        PostgreSqlParameters.AddText(command, "name", name);
+        PostgreSqlParameters.AddBoolean(command, "is_paused", isPaused);
+        PostgreSqlParameters.AddTime(command, "updated_at", now);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)

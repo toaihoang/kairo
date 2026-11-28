@@ -885,6 +885,69 @@ public abstract class JobStorageConformanceTests
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.DeleteFinishedJobsAsync(JobState.Succeeded, Now, maxCount: 0, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(JobState.DeadLettered)]
+    [InlineData(JobState.Cancelled)]
+    public async Task Requeue_RunsAFailedOrCancelledJobAgain_FromItsFirstAttempt(JobState finishedState)
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("job") with { IdempotencyKey = "key" }, CancellationToken.None);
+        await storage.AcquireAsync(Request("worker", queue: "job"), CancellationToken.None);
+        JobError error = new JobError("System.TimeoutException", "slow", null);
+        await storage.TransitionAsync(new JobTransition { JobId = "job", Owner = "worker", NewState = finishedState, Now = Now, Error = error }, CancellationToken.None);
+
+        DateTimeOffset requeuedAt = Now.AddHours(1);
+        Assert.True(await storage.RequeueAsync("job", requeuedAt, "Requeued by Alice.", CancellationToken.None));
+
+        JobRecord job = await GetRequiredAsync(storage, "job");
+        Assert.Equal(JobState.Enqueued, job.State);
+        Assert.Equal(requeuedAt, job.DueAt);
+        Assert.Equal(0, job.Attempt);
+        Assert.Null(job.CompletedAt);
+        Assert.Equal(error, job.LastError);
+        Assert.Equal("key", job.IdempotencyKey);
+
+        IReadOnlyList<JobHistoryEntry> history = await storage.GetHistoryAsync("job", CancellationToken.None);
+        JobHistoryEntry last = history[history.Count - 1];
+        Assert.Equal(JobState.Enqueued, last.State);
+        Assert.Equal("Requeued by Alice.", last.Reason);
+        Assert.Equal(requeuedAt, last.At);
+
+        JobRecord taken = Assert.Single(await storage.AcquireAsync(Request("worker", now: requeuedAt, queue: "job"), CancellationToken.None));
+        Assert.Equal(1, taken.Attempt);
+    }
+
+    [Fact]
+    public async Task Requeue_OfAJobInAnotherState_OrMissing_ChangesNothing()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("succeeded"), CancellationToken.None);
+        await FinishAsync(storage, "succeeded", JobState.Succeeded, Now);
+        await storage.CreateAsync(NewJob("waiting", Now), CancellationToken.None);
+
+        Assert.False(await storage.RequeueAsync("succeeded", Now, "again", CancellationToken.None));
+        Assert.False(await storage.RequeueAsync("waiting", Now, "again", CancellationToken.None));
+        Assert.False(await storage.RequeueAsync("missing", Now, "again", CancellationToken.None));
+        Assert.Equal(JobState.Succeeded, (await GetRequiredAsync(storage, "succeeded")).State);
+        Assert.Equal(3, (await storage.GetHistoryAsync("succeeded", CancellationToken.None)).Count);
+    }
+
+    [Fact]
+    public async Task SetRecurringPaused_ChangesOnlyThePauseAndTheUpdateTime()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        RecurringJobRecord record = NewRecurringJob("nightly", Now.AddHours(2)) with { LastJobId = "job-1" };
+        await storage.SaveRecurringAsync(record, CancellationToken.None);
+
+        Assert.True(await storage.SetRecurringPausedAsync("nightly", isPaused: true, Now.AddMinutes(1), CancellationToken.None));
+        Assert.Equal(record with { IsPaused = true, UpdatedAt = Now.AddMinutes(1) }, await GetRequiredRecurringAsync(storage, "nightly"));
+
+        Assert.True(await storage.SetRecurringPausedAsync("nightly", isPaused: false, Now.AddMinutes(2), CancellationToken.None));
+        Assert.False((await GetRequiredRecurringAsync(storage, "nightly")).IsPaused);
+
+        Assert.False(await storage.SetRecurringPausedAsync("missing", isPaused: true, Now, CancellationToken.None));
+    }
+
     /// <summary>A job in a queue of its own, named after it, so <see cref="FinishAsync"/> takes exactly this job.</summary>
     protected static JobRecord OwnQueueJob(string id)
     {

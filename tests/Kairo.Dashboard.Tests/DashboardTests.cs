@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Claims;
 using Kairo.Storage;
 using Kairo.Storage.InMemory;
 using Microsoft.AspNetCore.Builder;
@@ -210,6 +211,149 @@ public sealed class DashboardTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task DeadLetteredJob_CanBeRunAgain_FromItsPage()
+    {
+        await SeedAsync();
+        await StartAsync();
+
+        Page before = await GetAsync("/kairo/jobs/failed-email");
+        Assert.Contains("action=\"/kairo/jobs/failed-email/requeue\"", before.Body, StringComparison.Ordinal);
+
+        Page result = await PostFromDashboardAsync("/kairo/jobs/failed-email/requeue");
+
+        Assert.Equal(HttpStatusCode.SeeOther, result.Status);
+        Assert.Equal("/kairo/jobs/failed-email", result.Headers.Location.ToString());
+        JobRecord? job = await _storage.GetAsync("failed-email", CancellationToken.None);
+        Assert.Equal(JobState.Enqueued, job!.State);
+        Assert.Equal(0, job.Attempt);
+        IReadOnlyList<JobHistoryEntry> history = await _storage.GetHistoryAsync("failed-email", CancellationToken.None);
+        Assert.Equal("Requeued from the dashboard.", history[history.Count - 1].Reason);
+    }
+
+    [Fact]
+    public async Task Requeue_RecordsTheSignedInUser()
+    {
+        await SeedAsync();
+        await StartAsync();
+        ClaimsPrincipal alice = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "alice") }, "Test"));
+
+        await PostFromDashboardAsync("/kairo/jobs/failed-email/requeue", alice);
+
+        IReadOnlyList<JobHistoryEntry> history = await _storage.GetHistoryAsync("failed-email", CancellationToken.None);
+        Assert.Equal("Requeued from the dashboard by alice.", history[history.Count - 1].Reason);
+    }
+
+    [Fact]
+    public async Task SucceededJob_CannotBeRunAgain()
+    {
+        await SeedAsync();
+        await StartAsync();
+
+        Page page = await GetAsync("/kairo/jobs/sent-email");
+        Assert.DoesNotContain("/requeue", page.Body, StringComparison.Ordinal);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await PostFromDashboardAsync("/kairo/jobs/sent-email/requeue")).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await PostFromDashboardAsync("/kairo/jobs/missing/requeue")).Status);
+    }
+
+    [Theory]
+    [InlineData("Sec-Fetch-Site", "cross-site")]
+    [InlineData("Sec-Fetch-Site", "same-site")]
+    [InlineData("Origin", "http://evil.example")]
+    [InlineData("Origin", "null")]
+    [InlineData(null, null)]
+    public async Task Actions_FromAnotherSite_AreRefused(string? header, string? value)
+    {
+        await SeedAsync();
+        await StartAsync();
+        Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (header is not null)
+        {
+            headers[header] = value!;
+        }
+
+        Page result = await SendAsync(HttpMethods.Post, "/kairo/jobs/failed-email/requeue", IPAddress.Loopback, headers, user: null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, result.Status);
+        Assert.Equal(JobState.DeadLettered, (await _storage.GetAsync("failed-email", CancellationToken.None))!.State);
+    }
+
+    [Fact]
+    public async Task Actions_FromABrowserWithoutSecFetchSite_AreAccepted_WhenTheOriginMatches()
+    {
+        await SeedAsync();
+        await StartAsync();
+        Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.Ordinal) { ["Origin"] = "http://localhost" };
+
+        Page result = await SendAsync(HttpMethods.Post, "/kairo/jobs/failed-email/requeue", IPAddress.Loopback, headers, user: null);
+
+        Assert.Equal(HttpStatusCode.SeeOther, result.Status);
+    }
+
+    [Fact]
+    public async Task ReadOnlyDashboard_HasNoButtons_AndRefusesActions()
+    {
+        await SeedAsync();
+        await StartAsync(options => options.ReadOnly = true, configureKairo: kairo => kairo.AddRecurringJob<NoopJob>("cleanup", schedule => schedule.Hourly()));
+        await WaitForRecurringJobAsync("cleanup");
+
+        Assert.DoesNotContain("<form class=\"action\"", (await GetAsync("/kairo/jobs/failed-email")).Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("<form class=\"action\"", (await GetAsync("/kairo/")).Body, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostFromDashboardAsync("/kairo/jobs/failed-email/requeue")).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostFromDashboardAsync("/kairo/recurring/cleanup/trigger")).Status);
+    }
+
+    [Fact]
+    public async Task Actions_FromAnotherMachine_AreRefused()
+    {
+        await SeedAsync();
+        await StartAsync();
+        Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.Ordinal) { ["Sec-Fetch-Site"] = "same-origin" };
+
+        Page result = await SendAsync(HttpMethods.Post, "/kairo/jobs/failed-email/requeue", IPAddress.Parse("203.0.113.5"), headers, user: null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, result.Status);
+    }
+
+    [Fact]
+    public async Task RecurringJob_CanBeRunNow_Paused_AndResumed()
+    {
+        await StartAsync(configureKairo: kairo => kairo.AddRecurringJob<NoopJob>("cleanup", schedule => schedule.Hourly()));
+        await WaitForRecurringJobAsync("cleanup");
+
+        Page overview = await GetAsync("/kairo/");
+        Assert.Contains("action=\"/kairo/recurring/cleanup/trigger\"", overview.Body, StringComparison.Ordinal);
+        Assert.Contains("action=\"/kairo/recurring/cleanup/pause\"", overview.Body, StringComparison.Ordinal);
+
+        Page triggered = await PostFromDashboardAsync("/kairo/recurring/cleanup/trigger");
+        Assert.Equal(HttpStatusCode.SeeOther, triggered.Status);
+        string jobUrl = triggered.Headers.Location.ToString();
+        Assert.StartsWith("/kairo/jobs/", jobUrl, StringComparison.Ordinal);
+        JobRecord? job = await _storage.GetAsync(jobUrl.Substring("/kairo/jobs/".Length), CancellationToken.None);
+        Assert.Equal("cleanup", job!.RecurringJobName);
+
+        Page paused = await PostFromDashboardAsync("/kairo/recurring/cleanup/pause");
+        Assert.Equal(HttpStatusCode.SeeOther, paused.Status);
+        Assert.Equal("/kairo/", paused.Headers.Location.ToString());
+        Assert.True((await _storage.GetRecurringAsync("cleanup", CancellationToken.None))!.IsPaused);
+        Assert.Contains("action=\"/kairo/recurring/cleanup/resume\"", (await GetAsync("/kairo/")).Body, StringComparison.Ordinal);
+
+        await PostFromDashboardAsync("/kairo/recurring/cleanup/resume");
+        Assert.False((await _storage.GetRecurringAsync("cleanup", CancellationToken.None))!.IsPaused);
+    }
+
+    [Fact]
+    public async Task RecurringJob_OfAnotherApplication_CannotBeRunNow()
+    {
+        await SeedAsync();
+        await StartAsync();
+
+        // nightly-report is stored, but this application does not register it.
+        Assert.Equal(HttpStatusCode.NotFound, (await PostFromDashboardAsync("/kairo/recurring/nightly-report/trigger")).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await PostFromDashboardAsync("/kairo/recurring/missing/pause")).Status);
+    }
+
+    [Fact]
     public void MapKairoDashboard_ChecksItsArguments()
     {
         WebApplicationBuilder withoutKairo = WebApplication.CreateSlimBuilder();
@@ -289,14 +433,24 @@ public sealed class DashboardTests : IAsyncDisposable
         };
     }
 
-    private async Task StartAsync(Action<KairoDashboardOptions>? configure = null, string? pathBase = null, string routePrefix = "/kairo")
+    private async Task StartAsync(
+        Action<KairoDashboardOptions>? configure = null,
+        string? pathBase = null,
+        string routePrefix = "/kairo",
+        Action<KairoBuilder>? configureKairo = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
-        builder.Services.AddKairo(kairo => kairo
-            .UseStorage(serviceProvider => _storage)
-            .Configure(options =>
+        builder.Services.AddKairo(kairo =>
+        {
+            kairo.UseStorage(serviceProvider => _storage);
+            if (configureKairo is not null)
+            {
+                configureKairo(kairo);
+            }
+        });
+        builder.Services.Configure<KairoOptions>(options =>
             {
                 options.ServerName = "dashboard-test-server";
                 options.ApplicationName = "dashboard-tests";
@@ -306,7 +460,7 @@ public sealed class DashboardTests : IAsyncDisposable
                 options.SucceededJobRetention = null;
                 options.CancelledJobRetention = null;
                 options.DeadLetteredJobRetention = null;
-            }));
+            });
 
         WebApplication app = builder.Build();
         if (pathBase is not null)
@@ -344,7 +498,19 @@ public sealed class DashboardTests : IAsyncDisposable
         return GetAsync(url, IPAddress.Loopback);
     }
 
-    private async Task<Page> GetAsync(string url, IPAddress? remote)
+    private Task<Page> GetAsync(string url, IPAddress? remote)
+    {
+        return SendAsync(HttpMethods.Get, url, remote, headers: null, user: null);
+    }
+
+    /// <summary>A form post from a dashboard page, as a browser sends it.</summary>
+    private Task<Page> PostFromDashboardAsync(string url, ClaimsPrincipal? user = null)
+    {
+        Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.Ordinal) { ["Sec-Fetch-Site"] = "same-origin" };
+        return SendAsync(HttpMethods.Post, url, IPAddress.Loopback, headers, user);
+    }
+
+    private async Task<Page> SendAsync(string method, string url, IPAddress? remote, Dictionary<string, string>? headers, ClaimsPrincipal? user)
     {
         TestServer server = _app!.GetTestServer();
         string path = url;
@@ -358,10 +524,23 @@ public sealed class DashboardTests : IAsyncDisposable
 
         HttpContext context = await server.SendAsync(request =>
         {
-            request.Request.Method = HttpMethods.Get;
+            request.Request.Method = method;
             request.Request.Path = path;
             request.Request.QueryString = new QueryString(query);
+            request.Request.Host = new HostString("localhost");
             request.Connection.RemoteIpAddress = remote;
+            if (headers is not null)
+            {
+                foreach (KeyValuePair<string, string> header in headers)
+                {
+                    request.Request.Headers[header.Key] = header.Value;
+                }
+            }
+
+            if (user is not null)
+            {
+                request.User = user;
+            }
         });
 
         using StreamReader reader = new StreamReader(context.Response.Body);
@@ -369,5 +548,24 @@ public sealed class DashboardTests : IAsyncDisposable
         return new Page((HttpStatusCode)context.Response.StatusCode, body, context.Response.Headers);
     }
 
+    /// <summary>Waits until the running server has stored the recurring job declared in code.</summary>
+    private async Task WaitForRecurringJobAsync(string name)
+    {
+        using CancellationTokenSource deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (await _storage.GetRecurringAsync(name, CancellationToken.None) is null)
+        {
+            await Task.Delay(10, deadline.Token);
+        }
+    }
+
     private sealed record Page(HttpStatusCode Status, string Body, IHeaderDictionary Headers);
+}
+
+/// <summary>A job that does nothing, for recurring jobs the tests run from the dashboard.</summary>
+public sealed class NoopJob : IJob
+{
+    public Task ExecuteAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        return Task.CompletedTask;
+    }
 }

@@ -50,6 +50,26 @@ internal sealed class PostgreSqlCommands
             where job.id = expired.id
             """;
 
+        // Only dead-lettered (4) and cancelled (5) jobs; any other state returns no row.
+        RequeueJob = $"""
+            with requeued as (
+                update {schema}.jobs
+                set state = 1,
+                    due_at = @now,
+                    attempt = 0,
+                    completed_at = null
+                where id = @id and state in (4, 5)
+                returning id, queue
+            ),
+            history as (
+                insert into {schema}.job_history (job_id, at, state, reason)
+                select id, @now, 1, @reason from requeued
+            )
+            select queue from requeued
+            """;
+
+        SetRecurringPaused = $"update {schema}.recurring_jobs set is_paused = @is_paused, updated_at = @updated_at where name = @name";
+
         CountJobs = $"select queue, state, count(*) from {schema}.jobs group by queue, state order by queue, state";
 
         // A null filter matches every job; the parameters are typed, so "is null" works for them.
@@ -331,4 +351,8 @@ internal sealed class PostgreSqlCommands
     public string ListJobs { get; }
 
     public string DeleteFinishedJobs { get; }
+
+    public string RequeueJob { get; }
+
+    public string SetRecurringPaused { get; }
 }

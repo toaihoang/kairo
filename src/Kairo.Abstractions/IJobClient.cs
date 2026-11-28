@@ -43,4 +43,31 @@ public interface IJobClient
     /// <exception cref="ArgumentException">No job with id <paramref name="parentJobId"/> exists.</exception>
     Task<string> ContinueWithAsync<TJob, TPayload>(string parentJobId, TPayload payload, ContinueWhen continueWhen = ContinueWhen.Succeeded, EnqueueOptions? options = null, CancellationToken cancellationToken = default)
         where TJob : IJob<TPayload>;
+
+    /// <summary>
+    /// Runs a dead-lettered or cancelled job again, from its first attempt. <paramref name="reason"/> goes into
+    /// the job's history, for example who requeued it. Returns false when the job does not exist or is in another
+    /// state. Continuations that the job already resolved are not run again.
+    /// </summary>
+    Task<bool> RequeueAsync(string jobId, string? reason = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs a recurring job of this application now, as an extra occurrence; its schedule does not change.
+    /// Returns the id of the new job.
+    /// </summary>
+    /// <exception cref="ArgumentException">This application registers no recurring job named <paramref name="name"/>.</exception>
+    /// <exception cref="InvalidOperationException">The recurring job is not stored yet; a running server stores it at startup.</exception>
+    Task<string> TriggerRecurringJobAsync(string name, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stops creating occurrences of a recurring job until it is resumed. The pause is kept across restarts, until
+    /// the job's schedule changes. Returns false when no recurring job has this name.
+    /// </summary>
+    Task<bool> PauseRecurringJobAsync(string name, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Creates occurrences of a paused recurring job again; occurrences missed while it was paused follow its
+    /// misfire policy. Returns false when no recurring job has this name.
+    /// </summary>
+    Task<bool> ResumeRecurringJobAsync(string name, CancellationToken cancellationToken = default);
 }

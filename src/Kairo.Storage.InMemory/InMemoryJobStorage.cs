@@ -418,6 +418,50 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    public Task<bool> RequeueAsync(string jobId, DateTimeOffset now, string reason, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reason);
+
+        lock (_lock)
+        {
+            if (!_jobs.TryGetValue(jobId, out JobRecord? job))
+            {
+                return Task.FromResult(false);
+            }
+
+            if (job.State != JobState.DeadLettered && job.State != JobState.Cancelled)
+            {
+                return Task.FromResult(false);
+            }
+
+            JobRecord requeued = job with
+            {
+                State = JobState.Enqueued,
+                DueAt = now,
+                Attempt = 0,
+                CompletedAt = null,
+            };
+            _jobs[jobId] = requeued;
+            AddWaitingJobWhileLocked(requeued);
+            AddHistoryWhileLocked(jobId, new JobHistoryEntry(now, JobState.Enqueued, Reason: reason));
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> SetRecurringPausedAsync(string name, bool isPaused, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (!_recurringJobs.TryGetValue(name, out RecurringJobRecord? record))
+            {
+                return Task.FromResult(false);
+            }
+
+            _recurringJobs[name] = record with { IsPaused = isPaused, UpdatedAt = now };
+            return Task.FromResult(true);
+        }
+    }
+
     /// <summary>Removes a finished job from every index; it is in neither the waiting nor the processing index.</summary>
     private void DeleteJobWhileLocked(JobRecord job)
     {

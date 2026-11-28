@@ -117,7 +117,60 @@ internal sealed class JobClient : IJobClient
         }
 
         JobRecord job = _jobFactory.Create(descriptor, payload, dueAt, now, queue, idempotencyKey, recurringJobName: null, parentJobId, continueWhen);
+        return await StoreAsync(job, cancellationToken).ConfigureAwait(false);
+    }
 
+    public async Task<bool> RequeueAsync(string jobId, string? reason = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(jobId);
+        string historyReason = reason ?? "Requeued by hand.";
+
+        bool requeued = await _storage.RequeueAsync(jobId, _timeProvider.GetUtcNow(), historyReason, cancellationToken).ConfigureAwait(false);
+        if (requeued)
+        {
+            _signal.Notify();
+        }
+
+        return requeued;
+    }
+
+    public async Task<string> TriggerRecurringJobAsync(string name, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        RecurringJobDefinition? definition = _registry.FindRecurringJob(name);
+        if (definition is null)
+        {
+            throw new ArgumentException($"This application has no recurring job named '{name}'.", nameof(name));
+        }
+
+        RecurringJobRecord? record = await _storage.GetRecurringAsync(name, cancellationToken).ConfigureAwait(false);
+        if (record is null)
+        {
+            throw new InvalidOperationException($"The recurring job '{name}' is not stored yet; a running server stores it at startup.");
+        }
+
+        // Like a scheduled occurrence, with the stored payload and queue, but without an idempotency key:
+        // every manual run is a new job, and the schedule is not changed.
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        JobRecord job = _jobFactory.Create(definition.Job, record.Payload, dueAt: now, now, queue: record.Queue, idempotencyKey: null, recurringJobName: name);
+        return await StoreAsync(job, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<bool> PauseRecurringJobAsync(string name, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        return _storage.SetRecurringPausedAsync(name, isPaused: true, _timeProvider.GetUtcNow(), cancellationToken);
+    }
+
+    public Task<bool> ResumeRecurringJobAsync(string name, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        return _storage.SetRecurringPausedAsync(name, isPaused: false, _timeProvider.GetUtcNow(), cancellationToken);
+    }
+
+    /// <summary>Stores a new job inside its producer span, counts it, and wakes the workers when it is due.</summary>
+    private async Task<string> StoreAsync(JobRecord job, CancellationToken cancellationToken)
+    {
         using Activity? activity = KairoTelemetry.StartCreate(ref job);
         string jobId;
         try

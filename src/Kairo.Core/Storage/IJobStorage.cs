@@ -121,4 +121,19 @@ public interface IJobStorage
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="state"/> is not terminal.</exception>
     Task<int> DeleteFinishedJobsAsync(JobState state, DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Runs a <see cref="JobState.DeadLettered"/> or <see cref="JobState.Cancelled"/> job again: moves it to
+    /// <see cref="JobState.Enqueued"/>, due at <paramref name="now"/>, with no attempts used and no completion time,
+    /// and records <paramref name="reason"/> in its history. The last error is kept. Returns false, and changes
+    /// nothing, when the job does not exist or is in another state.
+    /// </summary>
+    /// <remarks>Continuations that the job already resolved stay as they are.</remarks>
+    Task<bool> RequeueAsync(string jobId, DateTimeOffset now, string reason, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Pauses or resumes a recurring job, changing only <see cref="RecurringJobRecord.IsPaused"/> and
+    /// <see cref="RecurringJobRecord.UpdatedAt"/>. Returns false when the recurring job does not exist.
+    /// </summary>
+    Task<bool> SetRecurringPausedAsync(string name, bool isPaused, DateTimeOffset now, CancellationToken cancellationToken);
 }
