@@ -1,3 +1,5 @@
+using System.Diagnostics.Metrics;
+using Kairo.Internal;
 using Kairo.Storage;
 using Kairo.Storage.InMemory;
 using Microsoft.Extensions.Configuration;
@@ -146,6 +148,60 @@ public class KairoServerTests
 
         OptionsValidationException exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
         Assert.Contains("WorkerCount", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LeaderGauge_ReportsOne_WhileTheServerLeads()
+    {
+        List<int> values = new List<int>();
+        using MeterListener listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (instrument.Meter.Name == KairoDiagnostics.MeterName && instrument.Name == "kairo.server.leader")
+                {
+                    meterListener.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<int>((instrument, value, tags, state) =>
+        {
+            foreach (KeyValuePair<string, object?> tag in tags)
+            {
+                if (tag.Key == "kairo.server.name" && Equals(tag.Value, "gauge-server"))
+                {
+                    lock (values)
+                    {
+                        values.Add(value);
+                    }
+                }
+            }
+        });
+        listener.Start();
+
+        using IHost host = BuildHost(kairo => kairo
+            .AddJob<RecordingJob>()
+            .Configure(options =>
+            {
+                options.ServerName = "gauge-server";
+                options.ApplicationName = "gauge-app";
+            }));
+        await host.StartAsync();
+
+        ServerCoordinator coordinator = host.Services.GetRequiredService<ServerCoordinator>();
+        using CancellationTokenSource deadline = new CancellationTokenSource(s_waitTimeout);
+        while (!coordinator.IsLeader)
+        {
+            await Task.Delay(10, deadline.Token);
+        }
+
+        listener.RecordObservableInstruments();
+        await host.StopAsync();
+
+        lock (values)
+        {
+            Assert.Equal(new[] { 1 }, values);
+        }
     }
 
     [Fact]

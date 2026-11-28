@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Kairo.Storage;
 
 namespace Kairo.Internal;
@@ -9,6 +10,7 @@ internal sealed class JobClient : IJobClient
     private readonly JobFactory _jobFactory;
     private readonly KairoSerializer _serializer;
     private readonly JobSignal _signal;
+    private readonly KairoTelemetry _telemetry;
     private readonly TimeProvider _timeProvider;
 
     public JobClient(
@@ -17,6 +19,7 @@ internal sealed class JobClient : IJobClient
         JobFactory jobFactory,
         KairoSerializer serializer,
         JobSignal signal,
+        KairoTelemetry telemetry,
         TimeProvider timeProvider)
     {
         _storage = storage;
@@ -24,6 +27,7 @@ internal sealed class JobClient : IJobClient
         _jobFactory = jobFactory;
         _serializer = serializer;
         _signal = signal;
+        _telemetry = telemetry;
         _timeProvider = timeProvider;
     }
 
@@ -114,7 +118,21 @@ internal sealed class JobClient : IJobClient
 
         JobRecord job = _jobFactory.Create(descriptor, payload, dueAt, now, queue, idempotencyKey, recurringJobName: null, parentJobId, continueWhen);
 
-        string jobId = await _storage.CreateAsync(job, cancellationToken).ConfigureAwait(false);
+        using Activity? activity = KairoTelemetry.StartCreate(ref job);
+        string jobId;
+        try
+        {
+            jobId = await _storage.CreateAsync(job, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            activity?.AddException(ex);
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            throw;
+        }
+
+        activity?.SetTag("messaging.message.id", jobId);
+        _telemetry.JobCreated(job);
 
         // A continuation of a finished parent is enqueued at once by the storage.
         if (job.State is JobState.Enqueued or JobState.Awaiting)

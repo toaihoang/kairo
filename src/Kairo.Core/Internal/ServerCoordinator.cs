@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Kairo.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -29,13 +30,17 @@ internal sealed class ServerCoordinator : IDisposable
     // election in flight has just taken.
     private readonly SemaphoreSlim _leadershipLock = new SemaphoreSlim(1, 1);
 
+    private readonly Lock _statusLock = new Lock();
+
     private volatile bool _isLeader;
     private volatile bool _hasResigned;
+    private HeartbeatStatus _status = HeartbeatStatus.NotRunning;
 
     public ServerCoordinator(
         KairoServerContext server,
         IJobStorage storage,
         JobSignal signal,
+        KairoTelemetry telemetry,
         TimeProvider timeProvider,
         ILogger<ServerCoordinator> logger)
     {
@@ -46,6 +51,24 @@ internal sealed class ServerCoordinator : IDisposable
         _logger = logger;
         _startedAt = timeProvider.GetUtcNow();
         LeaderLockName = "leader:" + server.ApplicationName;
+
+        telemetry.Meter.CreateObservableGauge(
+            "kairo.server.leader",
+            ObserveLeadership,
+            "{server}",
+            "1 while this server leads its application, 0 while it runs without leading.");
+    }
+
+    /// <summary>The heartbeats of this server so far, for the health check.</summary>
+    public HeartbeatStatus Status
+    {
+        get
+        {
+            lock (_statusLock)
+            {
+                return _status;
+            }
+        }
     }
 
     /// <summary>The lock that the leader of this server's application holds.</summary>
@@ -59,18 +82,26 @@ internal sealed class ServerCoordinator : IDisposable
 
     public async Task RunAsync(CancellationToken stoppingToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        UpdateStatus(status => status with { IsRunning = true });
+        try
         {
-            await BeatAsync(stoppingToken).ConfigureAwait(false);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                await BeatAsync(stoppingToken).ConfigureAwait(false);
 
-            try
-            {
-                await Task.Delay(_server.Options.HeartbeatInterval, _timeProvider, stoppingToken).ConfigureAwait(false);
+                try
+                {
+                    await Task.Delay(_server.Options.HeartbeatInterval, _timeProvider, stoppingToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
+        }
+        finally
+        {
+            UpdateStatus(status => status with { IsRunning = false });
         }
     }
 
@@ -87,6 +118,8 @@ internal sealed class ServerCoordinator : IDisposable
             {
                 await RemoveDeadServersAsync(now, cancellationToken).ConfigureAwait(false);
             }
+
+            UpdateStatus(status => status with { LastSuccessAt = now, LastAttemptAt = now, LastError = null });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -99,6 +132,8 @@ internal sealed class ServerCoordinator : IDisposable
             // Without a confirmed renewal, another server may lead by now.
             SetLeader(false);
             Log.HeartbeatFailed(_logger, ex);
+            DateTimeOffset failedAt = _timeProvider.GetUtcNow();
+            UpdateStatus(status => status with { LastAttemptAt = failedAt, LastError = ex });
         }
         finally
         {
@@ -203,6 +238,35 @@ internal sealed class ServerCoordinator : IDisposable
         {
             _signal.Notify();
         }
+    }
+
+    private void UpdateStatus(Func<HeartbeatStatus, HeartbeatStatus> change)
+    {
+        lock (_statusLock)
+        {
+            _status = change(_status);
+        }
+    }
+
+    /// <summary>Reports leadership only while the server runs; a process that only creates jobs reports nothing.</summary>
+    private IEnumerable<Measurement<int>> ObserveLeadership()
+    {
+        if (!Status.IsRunning)
+        {
+            return Array.Empty<Measurement<int>>();
+        }
+
+        int value = 0;
+        if (_isLeader)
+        {
+            value = 1;
+        }
+
+        Measurement<int> measurement = new Measurement<int>(
+            value,
+            new KeyValuePair<string, object?>("kairo.application", _server.ApplicationName),
+            new KeyValuePair<string, object?>("kairo.server.name", _server.Options.ServerName));
+        return new[] { measurement };
     }
 
     private void SetLeader(bool isLeader)

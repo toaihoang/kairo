@@ -1,5 +1,6 @@
 using Kairo;
 using Kairo.Internal;
+using Kairo.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -51,7 +52,16 @@ public static class KairoServiceCollectionExtensions
         services.AddSingleton<LeaseRenewer>();
         services.AddSingleton<ServerCoordinator>();
         services.AddSingleton<RecurringJobScheduler>();
+        services.AddSingleton<KairoTelemetry>();
         services.AddSingleton<IJobClient, JobClient>();
+
+        // Built here because its constructor is internal; AddCheck<KairoHealthCheck>() resolves this instance.
+        services.AddSingleton(serviceProvider => new KairoHealthCheck(
+            serviceProvider.GetRequiredService<ServerCoordinator>(),
+            serviceProvider.GetRequiredService<RunningJobs>(),
+            serviceProvider.GetRequiredService<KairoServerContext>(),
+            serviceProvider.GetRequiredService<IJobStorage>(),
+            serviceProvider.GetRequiredService<TimeProvider>()));
         services.AddHostedService<KairoServer>();
 
         return services;

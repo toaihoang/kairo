@@ -24,9 +24,14 @@ builder.Services.AddKairo(builder.Configuration.GetSection(KairoOptions.SectionN
     })
     .AddRecurringJob<HeartbeatJob>("heartbeat", schedule => schedule.EverySeconds(30)));
 
+// Healthy while this server's heartbeats reach the storage.
+builder.Services.AddHealthChecks().AddCheck<KairoHealthCheck>("kairo");
+
 WebApplication app = builder.Build();
 
-app.MapGet("/", () => "Kairo sample. POST /welcome?email=a@b.c, POST /welcome/later?email=a@b.c, GET /jobs/{id}.");
+app.MapHealthChecks("/health");
+
+app.MapGet("/", () => "Kairo sample. POST /welcome?email=a@b.c, POST /welcome/later?email=a@b.c, GET /jobs/{id}, GET /health.");
 
 app.MapPost("/welcome", async (string email, IJobClient jobs, CancellationToken cancellationToken) =>
 {

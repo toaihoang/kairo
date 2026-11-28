@@ -10,7 +10,8 @@ internal sealed class PostgreSqlCommands
     private const string JobColumns = """
         id, name, queue, payload, state, created_at, due_at, attempt, max_attempts,
         idempotency_key, recurring_job_name, lease_owner, lease_expires_at, completed_at,
-        last_error_type, last_error_message, last_error_details, parent_job_id, continue_when
+        last_error_type, last_error_message, last_error_details, parent_job_id, continue_when,
+        trace_parent, trace_state
         """;
 
     private const string RecurringJobColumns = """
@@ -39,7 +40,7 @@ internal sealed class PostgreSqlCommands
                 insert into {schema}.jobs ({JobColumns})
                 values (@id, @name, @queue, @payload, @state, @created_at, @due_at, @attempt, @max_attempts,
                         @idempotency_key, @recurring_job_name, null, null, @completed_at, null, null, null,
-                        @parent_job_id, @continue_when)
+                        @parent_job_id, @continue_when, @trace_parent, @trace_state)
                 on conflict (idempotency_key) where idempotency_key is not null do nothing
                 returning id, state, created_at
             ),

@@ -28,6 +28,8 @@ public abstract class JobStorageConformanceTests
             Payload = "{\"name\":\"Kairo\"}",
             IdempotencyKey = "key-1",
             RecurringJobName = "nightly",
+            TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+            TraceState = "kairo=t61rcWkgMzE," + new string('x', 600),
         };
 
         string jobId = await storage.CreateAsync(job, CancellationToken.None);

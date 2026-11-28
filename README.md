@@ -2,7 +2,7 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4) and continuation jobs (phase 5).
+> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), and traces, metrics and health checks (phase 6).
 
 ## Quick start
 ```csharp
@@ -145,6 +145,40 @@ Servers that share one storage coordinate through it; there is nothing else to s
 - **During a rolling deploy,** an old leader schedules only the recurring jobs it knows. A new recurring job starts when a server of the new version leads.
 - **Leadership is an optimization, not the safety net.** Each recurring tick is a compare-and-set in storage, so even two servers that briefly both think they lead never create an occurrence twice.
 - **Keep the server clocks in sync (NTP).** Leases, heartbeats and leadership compare times written by different servers.
+
+## Observability
+Kairo publishes traces and metrics through .NET's `ActivitySource` and `Meter`, named `"Kairo"`. It does not depend on OpenTelemetry; add the names to your setup:
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing.AddSource(KairoDiagnostics.ActivitySourceName))
+    .WithMetrics(metrics => metrics.AddMeter(KairoDiagnostics.MeterName));
+```
+
+**Traces.** Creating a job starts an `enqueue {job}` producer span. Each run is a `process {job}` consumer span whose parent is the context that created the job, even when the job runs later or on another server. The job keeps that context in storage (W3C `traceparent`). So one trace shows the HTTP request, the enqueue, every attempt, and whatever the job itself calls. The spans follow the OpenTelemetry messaging conventions (`messaging.system = kairo`, `messaging.destination.name` = queue, `messaging.message.id` = job id) and add `kairo.job.name`, `kairo.job.attempt` and `kairo.job.outcome`. A failed attempt marks its span as an error and records the exception.
+
+**Metrics**, tagged with `kairo.job.name` and `kairo.job.queue`:
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `kairo.job.created` | counter | Jobs created through `IJobClient` |
+| `kairo.job.processed` | counter | Finished runs, with `kairo.job.outcome`: `succeeded`, `retried`, `dead_lettered`, `released` (given back on shutdown) or `lease_lost` |
+| `kairo.job.duration` | histogram (s) | How long runs took, with `kairo.job.outcome` |
+| `kairo.job.wait_time` | histogram (s) | Time from a job's due time to the start of its run: high values mean too few workers |
+| `kairo.job.active` | up-down counter | Runs in progress |
+| `kairo.server.leader` | gauge | 1 while this server leads its application, else 0; tagged with `kairo.application` and `kairo.server.name` |
+
+**Health check.** `KairoHealthCheck` reports whether this server's heartbeats reach the storage:
+
+```csharp
+builder.Services.AddHealthChecks().AddCheck<KairoHealthCheck>("kairo");
+app.MapHealthChecks("/health");
+```
+
+- **Healthy:** the latest heartbeat succeeded.
+- **Degraded:** the latest heartbeat failed, but one succeeded within `ServerTimeout`.
+- **Unhealthy:** no heartbeat for longer than `ServerTimeout`, so the other servers already treat this one as dead.
+- **No server in this process** (an app that only creates jobs): the check asks the storage directly.
 
 ## Writing a storage provider
 Implement `IJobStorage` (jobs, continuations, recurring jobs, locks and the server registry; `ContinuationRules` holds the shared continuation logic), then run the shared conformance tests from `Kairo.Storage.Testing` against it:

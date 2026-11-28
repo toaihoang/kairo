@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Kairo.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -14,6 +15,7 @@ internal sealed class JobExecutor
     private readonly JobRegistry _registry;
     private readonly IJobStorage _storage;
     private readonly JobSignal _signal;
+    private readonly KairoTelemetry _telemetry;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<JobExecutor> _logger;
 
@@ -22,6 +24,7 @@ internal sealed class JobExecutor
         JobRegistry registry,
         IJobStorage storage,
         JobSignal signal,
+        KairoTelemetry telemetry,
         TimeProvider timeProvider,
         ILogger<JobExecutor> logger)
     {
@@ -29,6 +32,7 @@ internal sealed class JobExecutor
         _registry = registry;
         _storage = storage;
         _signal = signal;
+        _telemetry = telemetry;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -39,18 +43,38 @@ internal sealed class JobExecutor
     /// <param name="shutdown">Cancelled when the server stops waiting for running jobs.</param>
     public async Task ExecuteAsync(JobRecord job, string owner, CancellationToken leaseLost, CancellationToken shutdown)
     {
+        // The run's span is the current activity while the job runs, so the job's own spans nest under it.
+        using Activity? activity = KairoTelemetry.StartProcess(job);
+        long startedAt = _timeProvider.GetTimestamp();
+        _telemetry.RunStarted(job, _timeProvider.GetUtcNow() - job.DueAt);
+
+        RunResult result = new RunResult(KairoTelemetry.OutcomeDeadLettered, Error: null);
+        try
+        {
+            result = await RunAsync(job, owner, leaseLost, shutdown).ConfigureAwait(false);
+        }
+        finally
+        {
+            _telemetry.RunFinished(job, result.Outcome, _timeProvider.GetElapsedTime(startedAt), result.Error, activity);
+        }
+    }
+
+    private async Task<RunResult> RunAsync(JobRecord job, string owner, CancellationToken leaseLost, CancellationToken shutdown)
+    {
         JobDescriptor? descriptor = _registry.FindJob(job.Name);
         if (descriptor is null)
         {
-            await RejectAsync(job, owner, $"No job is registered with the name '{job.Name}'.").ConfigureAwait(false);
-            return;
+            string reason = $"No job is registered with the name '{job.Name}'.";
+            await RejectAsync(job, owner, reason).ConfigureAwait(false);
+            return new RunResult(KairoTelemetry.OutcomeDeadLettered, new InvalidOperationException(reason));
         }
 
         // Only possible after lease recovery: the job crashed its worker on every attempt.
         if (job.Attempt > job.MaxAttempts)
         {
-            await RejectAsync(job, owner, $"All {job.MaxAttempts} attempts were used up by workers that stopped while running it.").ConfigureAwait(false);
-            return;
+            string reason = $"All {job.MaxAttempts} attempts were used up by workers that stopped while running it.";
+            await RejectAsync(job, owner, reason).ConfigureAwait(false);
+            return new RunResult(KairoTelemetry.OutcomeDeadLettered, new InvalidOperationException(reason));
         }
 
         using CancellationTokenSource? timeout = CreateTimeout(descriptor);
@@ -72,31 +96,32 @@ internal sealed class JobExecutor
         {
             // Another worker owns the job now; it records the outcome.
             Log.JobLeaseLost(_logger, job.Id, job.Name);
-            return;
+            return new RunResult(KairoTelemetry.OutcomeLeaseLost, Error: null);
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
             await ReleaseAsync(job, owner).ConfigureAwait(false);
-            return;
+            return new RunResult(KairoTelemetry.OutcomeReleased, Error: null);
         }
         catch (OperationCanceledException ex) when (timeoutToken.IsCancellationRequested)
         {
             TimeoutException timeoutException = new TimeoutException($"The job ran longer than its timeout of {descriptor.Options.Timeout}.", ex);
-            await FailAsync(job, owner, descriptor, timeoutException).ConfigureAwait(false);
-            return;
+            string timeoutOutcome = await FailAsync(job, owner, descriptor, timeoutException).ConfigureAwait(false);
+            return new RunResult(timeoutOutcome, timeoutException);
         }
 #pragma warning disable CA1031 // A job may throw anything; the failure is recorded, not rethrown.
         catch (Exception ex)
 #pragma warning restore CA1031
         {
-            await FailAsync(job, owner, descriptor, ex).ConfigureAwait(false);
-            return;
+            string failureOutcome = await FailAsync(job, owner, descriptor, ex).ConfigureAwait(false);
+            return new RunResult(failureOutcome, ex);
         }
 
         await SucceedAsync(job, owner).ConfigureAwait(false);
 
         TimeSpan elapsed = _timeProvider.GetElapsedTime(startedAt);
         Log.JobSucceeded(_logger, job.Id, job.Name, (long)elapsed.TotalMilliseconds);
+        return new RunResult(KairoTelemetry.OutcomeSucceeded, Error: null);
     }
 
     private static JobContext CreateContext(JobRecord job)
@@ -150,7 +175,8 @@ internal sealed class JobExecutor
         }).ConfigureAwait(false);
     }
 
-    private async Task FailAsync(JobRecord job, string owner, JobDescriptor descriptor, Exception exception)
+    /// <summary>Records a failed attempt as a retry or a dead letter, and returns which one, as a telemetry outcome.</summary>
+    private async Task<string> FailAsync(JobRecord job, string owner, JobDescriptor descriptor, Exception exception)
     {
         bool hasAttemptsLeft = job.Attempt < job.MaxAttempts;
         bool isRetryable = descriptor.Options.ShouldRetry(exception);
@@ -158,7 +184,7 @@ internal sealed class JobExecutor
         if (hasAttemptsLeft && isRetryable)
         {
             await RetryLaterAsync(job, owner, descriptor, exception).ConfigureAwait(false);
-            return;
+            return KairoTelemetry.OutcomeRetried;
         }
 
         string reason = $"Attempt {job.Attempt} of {job.MaxAttempts} failed.";
@@ -178,6 +204,7 @@ internal sealed class JobExecutor
         }).ConfigureAwait(false);
 
         Log.JobDeadLettered(_logger, exception, job.Id, job.Name, job.Attempt, job.MaxAttempts);
+        return KairoTelemetry.OutcomeDeadLettered;
     }
 
     private async Task RetryLaterAsync(JobRecord job, string owner, JobDescriptor descriptor, Exception exception)
@@ -247,4 +274,7 @@ internal sealed class JobExecutor
             _signal.Notify();
         }
     }
+
+    /// <summary>How a run ended, for telemetry: an outcome name and the exception that caused a failure.</summary>
+    private sealed record RunResult(string Outcome, Exception? Error);
 }

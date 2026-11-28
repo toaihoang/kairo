@@ -641,6 +641,8 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
             PostgreSqlParameters.AddText(command, "parent_job_id", job.ParentJobId);
             PostgreSqlParameters.AddSmallInt(command, "continue_when", (int)job.ContinueWhen);
             PostgreSqlParameters.AddText(command, "reason", reason);
+            PostgreSqlParameters.AddText(command, "trace_parent", job.TraceParent);
+            PostgreSqlParameters.AddText(command, "trace_state", job.TraceState);
 
             try
             {

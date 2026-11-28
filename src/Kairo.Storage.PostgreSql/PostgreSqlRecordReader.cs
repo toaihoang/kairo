@@ -28,6 +28,8 @@ internal static class PostgreSqlRecordReader
             LastError = ReadError(reader, 14),
             ParentJobId = GetNullableString(reader, 17),
             ContinueWhen = (ContinueWhen)reader.GetInt16(18),
+            TraceParent = GetNullableString(reader, 19),
+            TraceState = GetNullableString(reader, 20),
         };
     }
 

@@ -44,4 +44,13 @@ public sealed record JobRecord
 
     /// <summary>For a continuation, how the parent must finish for this job to run.</summary>
     public ContinueWhen ContinueWhen { get; init; }
+
+    /// <summary>
+    /// The W3C traceparent of the code that created the job, so every run continues that trace.
+    /// <see langword="null"/> when the job was created outside a trace.
+    /// </summary>
+    public string? TraceParent { get; init; }
+
+    /// <summary>The W3C tracestate that goes with <see cref="TraceParent"/>.</summary>
+    public string? TraceState { get; init; }
 }
