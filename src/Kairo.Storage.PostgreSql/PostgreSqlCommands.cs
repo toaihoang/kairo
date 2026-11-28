@@ -17,6 +17,8 @@ internal sealed class PostgreSqlCommands
         is_paused, next_run_at, last_job_id, updated_at
         """;
 
+    private const string ServerColumns = "id, name, application_name, queues, worker_count, started_at, heartbeat_at";
+
     public PostgreSqlCommands(string schema)
     {
         Schema = schema;
@@ -153,6 +155,60 @@ internal sealed class PostgreSqlCommands
 
         // Delivered to listeners when the transaction commits, never for a rolled-back job.
         Notify = "select pg_notify(@channel, @queue)";
+
+        // One atomic statement: inserts a free lock, or takes it over when it is the caller's own or expired.
+        // A row comes back only when the caller holds the lock afterwards.
+        TryAcquireLock = $"""
+            insert into {schema}.locks as held (name, owner, expires_at)
+            values (@name, @owner, @expires_at)
+            on conflict (name) do update
+            set owner = excluded.owner,
+                expires_at = excluded.expires_at
+            where held.owner = excluded.owner or held.expires_at <= @now
+            returning name
+            """;
+
+        ReleaseLock = $"delete from {schema}.locks where name = @name and owner = @owner";
+
+        Heartbeat = $"""
+            insert into {schema}.servers ({ServerColumns})
+            values (@id, @name, @application_name, @queues, @worker_count, @started_at, @heartbeat_at)
+            on conflict (id) do update
+            set name = excluded.name,
+                application_name = excluded.application_name,
+                queues = excluded.queues,
+                worker_count = excluded.worker_count,
+                started_at = excluded.started_at,
+                heartbeat_at = excluded.heartbeat_at
+            """;
+
+        GetServers = $"select {ServerColumns} from {schema}.servers order by id";
+
+        RemoveServer = $"delete from {schema}.servers where id = @id";
+
+        // Removes the dead servers and ends the unexpired leases of their jobs in one statement,
+        // so a server is never removed while its jobs stay locked. Returns the removed ids and,
+        // for the wake-up notifications, the queues of the released jobs.
+        RemoveDeadServers = $"""
+            with dead as (
+                delete from {schema}.servers
+                where heartbeat_at < @heartbeat_before
+                returning id
+            ),
+            released as (
+                update {schema}.jobs as job
+                set lease_expires_at = @now
+                from dead
+                where job.state = 2
+                  and job.lease_owner = dead.id
+                  and job.lease_expires_at > @now
+                returning job.queue
+            )
+            select
+                coalesce((select array_agg(id order by id) from dead), array[]::varchar[]),
+                (select count(*) from released)::integer,
+                coalesce((select array_agg(distinct queue) from released), array[]::varchar[])
+            """;
     }
 
     public string Schema { get; }
@@ -184,4 +240,16 @@ internal sealed class PostgreSqlCommands
     public string AdvanceRecurringJob { get; }
 
     public string Notify { get; }
+
+    public string TryAcquireLock { get; }
+
+    public string ReleaseLock { get; }
+
+    public string Heartbeat { get; }
+
+    public string GetServers { get; }
+
+    public string RemoveServer { get; }
+
+    public string RemoveDeadServers { get; }
 }

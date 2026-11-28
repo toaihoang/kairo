@@ -38,12 +38,52 @@ public class PostgreSqlStorageTests
         await Task.WhenAll(firstUses);
 
         List<int> versions = await QueryVersionsAsync(schema);
-        Assert.Equal(new[] { 1 }, versions);
+        Assert.Equal(AllVersions(), versions);
 
         foreach (PostgreSqlJobStorage storage in storages)
         {
             await storage.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task DatabaseAtAnOlderVersion_IsUpgraded_AndKeepsItsJobs()
+    {
+        string schema = PostgreSqlFixture.NewSchemaName();
+        await using NpgsqlDataSource dataSource = NpgsqlDataSource.Create(_fixture.ConnectionString);
+
+        // A database that an older Kairo created: version 1 only, with a job in it.
+        PostgreSqlMigrator.Migration first = PostgreSqlMigrator.LoadMigrations()[0];
+        string versionOne = $"""
+            create schema {schema};
+            create table {schema}.schema_versions (version integer not null primary key, applied_at timestamptz not null);
+            {first.Script.Replace("{schema}", schema, StringComparison.Ordinal)}
+            insert into {schema}.schema_versions (version, applied_at) values (1, now());
+            insert into {schema}.jobs (id, name, queue, state, created_at, due_at, attempt, max_attempts)
+            values ('old-job', 'test-job', 'default', 1, now(), now(), 0, 3);
+            """;
+        await using (NpgsqlCommand command = dataSource.CreateCommand(versionOne))
+        {
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await using PostgreSqlJobStorage storage = _fixture.CreateStorage(schema);
+        await storage.HeartbeatAsync(
+            new ServerRecord
+            {
+                Id = "server",
+                Name = "server",
+                ApplicationName = "app",
+                Queues = new[] { "default" },
+                WorkerCount = 1,
+                StartedAt = s_now,
+                HeartbeatAt = s_now,
+            },
+            CancellationToken.None);
+
+        Assert.Equal(AllVersions(), await QueryVersionsAsync(schema));
+        Assert.NotNull(await storage.GetAsync("old-job", CancellationToken.None));
+        Assert.Single(await storage.GetServersAsync(CancellationToken.None));
     }
 
     [Fact]
@@ -243,6 +283,59 @@ public class PostgreSqlStorageTests
     }
 
     [Fact]
+    public async Task RecurringJob_OnManyServers_HasOneLeader_AndRunsEachOccurrenceOnce()
+    {
+        const int ServerCount = 3;
+        JobProbe probe = new JobProbe();
+        string schema = PostgreSqlFixture.NewSchemaName();
+
+        List<IHost> servers = new List<IHost>();
+        for (int i = 0; i < ServerCount; i++)
+        {
+            HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+            builder.Logging.ClearProviders();
+            builder.Services.AddSingleton(probe);
+            string serverName = "server-" + i;
+            builder.Services.AddKairo(kairo => kairo
+                .UsePostgreSqlStorage(_fixture.ConnectionString, options => options.Schema = schema)
+                .AddRecurringJob<OccurrenceJob>("every-second", schedule => schedule.EverySeconds(1))
+                .Configure(options =>
+                {
+                    options.ServerName = serverName;
+                    options.ApplicationName = "cluster";
+                    options.PollInterval = TimeSpan.FromMilliseconds(50);
+                    options.HeartbeatInterval = TimeSpan.FromMilliseconds(200);
+                    options.ServerTimeout = TimeSpan.FromSeconds(1);
+                }));
+            servers.Add(builder.Build());
+        }
+
+        foreach (IHost server in servers)
+        {
+            await server.StartAsync();
+        }
+
+        await probe.WaitForPayloadsAsync(3, TimeSpan.FromSeconds(15));
+
+        await using PostgreSqlJobStorage storage = _fixture.CreateStorage(schema);
+        IReadOnlyList<ServerRecord> registered = await storage.GetServersAsync(CancellationToken.None);
+        Assert.Equal(ServerCount, registered.Count);
+        Assert.All(registered, server => Assert.Equal("cluster", server.ApplicationName));
+        Assert.Equal(1, await CountRowsAsync($"select count(*) from {schema}.locks where name = 'leader:cluster'"));
+
+        foreach (IHost server in servers)
+        {
+            await server.StopAsync();
+            server.Dispose();
+        }
+
+        List<string> occurrences = probe.Payloads;
+        Assert.Equal(occurrences.Count, occurrences.Distinct(StringComparer.Ordinal).Count());
+        Assert.Empty(await storage.GetServersAsync(CancellationToken.None));
+        Assert.Equal(0, await CountRowsAsync($"select count(*) from {schema}.locks"));
+    }
+
+    [Fact]
     public async Task AutoMigrateOff_WithoutTheScript_FailsWithAClearError()
     {
         await using PostgreSqlJobStorage storage = CreateStorageWithoutAutoMigrate(PostgreSqlFixture.NewSchemaName());
@@ -295,7 +388,7 @@ public class PostgreSqlStorageTests
             await Assert.ThrowsAsync<PostgresException>(() => second.ExecuteNonQueryAsync());
         }
 
-        Assert.Equal(new[] { 1 }, await QueryVersionsAsync(schema));
+        Assert.Equal(AllVersions(), await QueryVersionsAsync(schema));
     }
 
     [Fact]
@@ -344,6 +437,20 @@ public class PostgreSqlStorageTests
         }
 
         return columns;
+    }
+
+    private async Task<long> CountRowsAsync(string sql)
+    {
+        await using NpgsqlDataSource dataSource = NpgsqlDataSource.Create(_fixture.ConnectionString);
+        await using NpgsqlCommand command = dataSource.CreateCommand(sql);
+        object? count = await command.ExecuteScalarAsync();
+        return (long)count!;
+    }
+
+    /// <summary>Every migration version, 1 to the latest.</summary>
+    private static List<int> AllVersions()
+    {
+        return Enumerable.Range(1, PostgreSqlMigrator.LatestVersion).ToList();
     }
 
     private async Task<List<int>> QueryVersionsAsync(string schema)

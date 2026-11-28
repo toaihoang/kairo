@@ -382,6 +382,180 @@ public abstract class JobStorageConformanceTests
         Assert.False(await storage.TryAdvanceRecurringAsync(new RecurringAdvance("missing", Now, Now, new List<JobRecord>(), Now), CancellationToken.None));
     }
 
+    [Fact]
+    public async Task Lock_IsHeldByOneOwner_UntilItExpires_AndItsOwnerCanExtendIt()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+
+        Assert.True(await storage.TryAcquireLockAsync("leader", "a", Now, Now.AddMinutes(1), CancellationToken.None));
+        Assert.False(await storage.TryAcquireLockAsync("leader", "b", Now.AddSeconds(30), Now.AddSeconds(90), CancellationToken.None));
+
+        // The owner extends it to 90 seconds.
+        Assert.True(await storage.TryAcquireLockAsync("leader", "a", Now.AddSeconds(30), Now.AddSeconds(90), CancellationToken.None));
+        Assert.False(await storage.TryAcquireLockAsync("leader", "b", Now.AddSeconds(61), Now.AddSeconds(121), CancellationToken.None));
+
+        // Expired at 90 seconds: another owner takes it, and the previous owner has lost it.
+        Assert.True(await storage.TryAcquireLockAsync("leader", "b", Now.AddSeconds(90), Now.AddSeconds(150), CancellationToken.None));
+        Assert.False(await storage.TryAcquireLockAsync("leader", "a", Now.AddSeconds(91), Now.AddSeconds(151), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Lock_WithAnotherName_IsIndependent()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+
+        Assert.True(await storage.TryAcquireLockAsync("leader:app-1", "a", Now, Now.AddMinutes(1), CancellationToken.None));
+        Assert.True(await storage.TryAcquireLockAsync("leader:app-2", "b", Now, Now.AddMinutes(1), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReleasedLock_CanBeTakenAtOnce_ButOnlyItsOwnerCanReleaseIt()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.TryAcquireLockAsync("leader", "a", Now, Now.AddMinutes(1), CancellationToken.None);
+
+        await storage.ReleaseLockAsync("leader", "b", CancellationToken.None);
+        Assert.False(await storage.TryAcquireLockAsync("leader", "b", Now, Now.AddMinutes(1), CancellationToken.None));
+
+        await storage.ReleaseLockAsync("leader", "a", CancellationToken.None);
+        Assert.True(await storage.TryAcquireLockAsync("leader", "b", Now, Now.AddMinutes(1), CancellationToken.None));
+
+        await storage.ReleaseLockAsync("missing", "a", CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Lock_FromManyOwnersAtOnce_GoesToExactlyOne()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+
+        // An expired lock, so every owner races to take it over, not only to insert it.
+        await storage.TryAcquireLockAsync("leader", "old", Now.AddMinutes(-2), Now.AddMinutes(-1), CancellationToken.None);
+
+        List<Task<bool>> attempts = new List<Task<bool>>();
+        for (int i = 0; i < 20; i++)
+        {
+            string owner = "owner-" + i;
+            attempts.Add(Task.Run(() => storage.TryAcquireLockAsync("leader", owner, Now, Now.AddMinutes(1), CancellationToken.None)));
+        }
+
+        bool[] results = await Task.WhenAll(attempts);
+
+        Assert.Single(results, acquired => acquired);
+    }
+
+    [Fact]
+    public async Task Heartbeat_ThenGetServers_ReturnsEveryField_AndHeartbeatReplaces()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        ServerRecord server = NewServer("server-b", heartbeatAt: Now) with
+        {
+            Name = "web-1",
+            ApplicationName = "shop",
+            Queues = new[] { "default", "emails" },
+            WorkerCount = 15,
+        };
+
+        await storage.HeartbeatAsync(server, CancellationToken.None);
+        await storage.HeartbeatAsync(NewServer("server-a", heartbeatAt: Now), CancellationToken.None);
+        await storage.HeartbeatAsync(server with { HeartbeatAt = Now.AddSeconds(15), Queues = new[] { "default" } }, CancellationToken.None);
+
+        IReadOnlyList<ServerRecord> servers = await storage.GetServersAsync(CancellationToken.None);
+
+        Assert.Equal(new[] { "server-a", "server-b" }, servers.Select(stored => stored.Id));
+        ServerRecord stored = servers[1];
+        Assert.Equal("web-1", stored.Name);
+        Assert.Equal("shop", stored.ApplicationName);
+        Assert.Equal(new[] { "default" }, stored.Queues);
+        Assert.Equal(15, stored.WorkerCount);
+        Assert.Equal(Now.AddMinutes(-10), stored.StartedAt);
+        Assert.Equal(Now.AddSeconds(15), stored.HeartbeatAt);
+    }
+
+    [Fact]
+    public async Task RemoveServer_RemovesOnlyThatServer()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.HeartbeatAsync(NewServer("server-a", heartbeatAt: Now), CancellationToken.None);
+        await storage.HeartbeatAsync(NewServer("server-b", heartbeatAt: Now), CancellationToken.None);
+
+        await storage.RemoveServerAsync("server-a", CancellationToken.None);
+        await storage.RemoveServerAsync("missing", CancellationToken.None);
+
+        IReadOnlyList<ServerRecord> servers = await storage.GetServersAsync(CancellationToken.None);
+        Assert.Equal("server-b", Assert.Single(servers).Id);
+    }
+
+    [Fact]
+    public async Task RemoveDeadServers_RemovesStaleServers_AndReleasesTheirJobsAtOnce()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.HeartbeatAsync(NewServer("dead", heartbeatAt: Now), CancellationToken.None);
+        await storage.HeartbeatAsync(NewServer("alive", heartbeatAt: Now.AddSeconds(50)), CancellationToken.None);
+        await storage.CreateAsync(NewJob("dead-job", Now), CancellationToken.None);
+        await storage.AcquireAsync(Request("dead", maxCount: 1), CancellationToken.None);
+        await storage.CreateAsync(NewJob("alive-job", Now), CancellationToken.None);
+        await storage.AcquireAsync(Request("alive", maxCount: 1), CancellationToken.None);
+
+        // Both leases still run until Now + 1 minute.
+        DateTimeOffset cleanupTime = Now.AddSeconds(55);
+        Assert.Empty(await storage.AcquireAsync(Request("rescuer", now: cleanupTime), CancellationToken.None));
+
+        DeadServerCleanup cleanup = await storage.RemoveDeadServersAsync(Now.AddSeconds(10), cleanupTime, CancellationToken.None);
+
+        Assert.Equal(new[] { "dead" }, cleanup.ServerIds);
+        Assert.Equal(1, cleanup.ReleasedJobCount);
+        Assert.Equal("alive", Assert.Single(await storage.GetServersAsync(CancellationToken.None)).Id);
+
+        JobRecord rescued = Assert.Single(await storage.AcquireAsync(Request("rescuer", now: cleanupTime), CancellationToken.None));
+        Assert.Equal("dead-job", rescued.Id);
+        Assert.Equal(2, rescued.Attempt);
+        Assert.False(await storage.TransitionAsync(Succeeded("dead-job", "dead", cleanupTime), CancellationToken.None));
+        Assert.Equal(new[] { "alive-job" }, await storage.RenewLeasesAsync("alive", new[] { "alive-job" }, cleanupTime + Lease, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RemoveDeadServers_WithoutDeadServers_ChangesNothing()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.HeartbeatAsync(NewServer("alive", heartbeatAt: Now), CancellationToken.None);
+
+        DeadServerCleanup cleanup = await storage.RemoveDeadServersAsync(Now, Now, CancellationToken.None);
+
+        Assert.Empty(cleanup.ServerIds);
+        Assert.Equal(0, cleanup.ReleasedJobCount);
+        Assert.Single(await storage.GetServersAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RemoveDeadServers_DoesNotCountLeasesThatAlreadyExpired()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.HeartbeatAsync(NewServer("dead", heartbeatAt: Now), CancellationToken.None);
+        await storage.CreateAsync(NewJob("job", Now), CancellationToken.None);
+        await storage.AcquireAsync(Request("dead"), CancellationToken.None);
+
+        DateTimeOffset afterTheLease = Now + Lease + TimeSpan.FromSeconds(1);
+        DeadServerCleanup cleanup = await storage.RemoveDeadServersAsync(afterTheLease, afterTheLease, CancellationToken.None);
+
+        Assert.Equal(new[] { "dead" }, cleanup.ServerIds);
+        Assert.Equal(0, cleanup.ReleasedJobCount);
+        Assert.Single(await storage.AcquireAsync(Request("rescuer", now: afterTheLease), CancellationToken.None));
+    }
+
+    protected static ServerRecord NewServer(string id, DateTimeOffset heartbeatAt)
+    {
+        return new ServerRecord
+        {
+            Id = id,
+            Name = id,
+            ApplicationName = "app",
+            Queues = new[] { KairoOptions.DefaultQueue },
+            WorkerCount = 10,
+            StartedAt = Now.AddMinutes(-10),
+            HeartbeatAt = heartbeatAt,
+        };
+    }
+
     protected static AcquireRequest Request(string owner, int maxCount = 10, DateTimeOffset? now = null, string queue = KairoOptions.DefaultQueue)
     {
         DateTimeOffset requestTime = Now;

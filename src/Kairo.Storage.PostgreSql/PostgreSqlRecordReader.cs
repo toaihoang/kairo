@@ -58,6 +58,20 @@ internal static class PostgreSqlRecordReader
         };
     }
 
+    public static ServerRecord ReadServer(DbDataReader reader)
+    {
+        return new ServerRecord
+        {
+            Id = reader.GetString(0),
+            Name = reader.GetString(1),
+            ApplicationName = reader.GetString(2),
+            Queues = reader.GetFieldValue<string[]>(3),
+            WorkerCount = reader.GetInt32(4),
+            StartedAt = GetTime(reader, 5),
+            HeartbeatAt = GetTime(reader, 6),
+        };
+    }
+
     public static DateTimeOffset? GetNullableTime(DbDataReader reader, int ordinal)
     {
         if (reader.IsDBNull(ordinal))

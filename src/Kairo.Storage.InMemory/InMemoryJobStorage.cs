@@ -19,6 +19,8 @@ public sealed class InMemoryJobStorage : IJobStorage
     private readonly Dictionary<string, SortedSet<WaitingJob>> _waitingJobsByQueue = new Dictionary<string, SortedSet<WaitingJob>>(StringComparer.Ordinal);
     private readonly HashSet<string> _processingJobIds = new HashSet<string>(StringComparer.Ordinal);
     private readonly Dictionary<string, RecurringJobRecord> _recurringJobs = new Dictionary<string, RecurringJobRecord>(StringComparer.Ordinal);
+    private readonly Dictionary<string, HeldLock> _locks = new Dictionary<string, HeldLock>(StringComparer.Ordinal);
+    private readonly Dictionary<string, ServerRecord> _servers = new Dictionary<string, ServerRecord>(StringComparer.Ordinal);
 
     // Increases with every waiting job, so jobs with the same due time keep their insertion order.
     private long _waitingSequence;
@@ -217,6 +219,130 @@ public sealed class InMemoryJobStorage : IJobStorage
             };
             return Task.FromResult(true);
         }
+    }
+
+    public Task<bool> TryAcquireLockAsync(string name, string owner, DateTimeOffset now, DateTimeOffset expiresAt, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(owner);
+
+        lock (_lock)
+        {
+            if (_locks.TryGetValue(name, out HeldLock? held))
+            {
+                bool isOwnLock = string.Equals(held.Owner, owner, StringComparison.Ordinal);
+                bool isExpired = held.ExpiresAt <= now;
+                if (!isOwnLock && !isExpired)
+                {
+                    return Task.FromResult(false);
+                }
+            }
+
+            _locks[name] = new HeldLock(owner, expiresAt);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task ReleaseLockAsync(string name, string owner, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (_locks.TryGetValue(name, out HeldLock? held) && string.Equals(held.Owner, owner, StringComparison.Ordinal))
+            {
+                _locks.Remove(name);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task HeartbeatAsync(ServerRecord server, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+
+        // A copy of the queue list, so the caller cannot change the stored record.
+        ServerRecord stored = server with { Queues = server.Queues.ToArray() };
+        lock (_lock)
+        {
+            _servers[server.Id] = stored;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<ServerRecord>> GetServersAsync(CancellationToken cancellationToken)
+    {
+        List<ServerRecord> servers;
+        lock (_lock)
+        {
+            servers = new List<ServerRecord>(_servers.Values);
+        }
+
+        servers.Sort((first, second) => string.CompareOrdinal(first.Id, second.Id));
+        return Task.FromResult<IReadOnlyList<ServerRecord>>(servers);
+    }
+
+    public Task RemoveServerAsync(string serverId, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            _servers.Remove(serverId);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<DeadServerCleanup> RemoveDeadServersAsync(DateTimeOffset heartbeatBefore, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            HashSet<string> deadServerIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ServerRecord server in _servers.Values)
+            {
+                if (server.HeartbeatAt < heartbeatBefore)
+                {
+                    deadServerIds.Add(server.Id);
+                }
+            }
+
+            if (deadServerIds.Count == 0)
+            {
+                return Task.FromResult(DeadServerCleanup.None);
+            }
+
+            foreach (string serverId in deadServerIds)
+            {
+                _servers.Remove(serverId);
+            }
+
+            int releasedJobCount = ReleaseLeasesWhileLocked(deadServerIds, now);
+            List<string> sortedIds = deadServerIds.Order(StringComparer.Ordinal).ToList();
+            return Task.FromResult(new DeadServerCleanup(sortedIds, releasedJobCount));
+        }
+    }
+
+    /// <summary>Ends, at <paramref name="now"/>, the unexpired leases that the given owners hold.</summary>
+    private int ReleaseLeasesWhileLocked(HashSet<string> owners, DateTimeOffset now)
+    {
+        int released = 0;
+        foreach (string jobId in _processingJobIds)
+        {
+            JobRecord job = _jobs[jobId];
+            if (job.LeaseOwner is null || !owners.Contains(job.LeaseOwner))
+            {
+                continue;
+            }
+
+            if (job.LeaseExpiresAt <= now)
+            {
+                continue;
+            }
+
+            _jobs[jobId] = job with { LeaseExpiresAt = now };
+            released++;
+        }
+
+        return released;
     }
 
     private static bool IsOwnedBy(JobRecord job, string owner)
@@ -446,4 +572,7 @@ public sealed class InMemoryJobStorage : IJobStorage
             return Sequence.CompareTo(other.Sequence);
         }
     }
+
+    /// <summary>A lock taken with <see cref="TryAcquireLockAsync"/>.</summary>
+    private sealed record HeldLock(string Owner, DateTimeOffset ExpiresAt);
 }

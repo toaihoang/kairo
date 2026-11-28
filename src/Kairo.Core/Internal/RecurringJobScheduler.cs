@@ -7,9 +7,10 @@ namespace Kairo.Internal;
 /// Turns due occurrences of recurring jobs into normal jobs.
 /// </summary>
 /// <remarks>
-/// Safe with several schedulers on one storage: each tick is a compare-and-set on NextRunAt,
-/// and each occurrence job has the idempotency key "recurring:{name}:{occurrence}",
-/// so an occurrence is never created twice.
+/// In a running server, only the leader of the application ticks (see <see cref="ServerCoordinator"/>);
+/// every server still saves its own definitions at startup. Correctness does not depend on the leader:
+/// each tick is a compare-and-set on NextRunAt, and each occurrence job has the idempotency key
+/// "recurring:{name}:{occurrence}", so an occurrence is never created twice.
 /// </remarks>
 internal sealed class RecurringJobScheduler
 {
@@ -21,6 +22,7 @@ internal sealed class RecurringJobScheduler
     private readonly KairoSerializer _serializer;
     private readonly KairoServerContext _server;
     private readonly JobSignal _signal;
+    private readonly ServerCoordinator _coordinator;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<RecurringJobScheduler> _logger;
 
@@ -35,6 +37,7 @@ internal sealed class RecurringJobScheduler
         KairoSerializer serializer,
         KairoServerContext server,
         JobSignal signal,
+        ServerCoordinator coordinator,
         TimeProvider timeProvider,
         ILogger<RecurringJobScheduler> logger)
     {
@@ -44,6 +47,7 @@ internal sealed class RecurringJobScheduler
         _serializer = serializer;
         _server = server;
         _signal = signal;
+        _coordinator = coordinator;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -51,6 +55,16 @@ internal sealed class RecurringJobScheduler
     public async Task RunAsync(CancellationToken stoppingToken)
     {
         if (_registry.RecurringJobs.Count == 0)
+        {
+            return;
+        }
+
+        // Wait until the first heartbeat has settled whether this server leads.
+        try
+        {
+            await _coordinator.FirstBeat.WaitAsync(stoppingToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
         {
             return;
         }
@@ -67,8 +81,16 @@ internal sealed class RecurringJobScheduler
                     definitionsSaved = true;
                 }
 
-                DateTimeOffset? nextRunAt = await TickAsync(stoppingToken).ConfigureAwait(false);
-                delay = GetDelayUntil(nextRunAt);
+                if (_coordinator.IsLeader)
+                {
+                    DateTimeOffset? nextRunAt = await TickAsync(stoppingToken).ConfigureAwait(false);
+                    delay = GetDelayUntil(nextRunAt);
+                }
+                else
+                {
+                    // Leadership can only change at a heartbeat.
+                    delay = Shorter(_server.Options.HeartbeatInterval, _server.Options.RecurringPollInterval);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -369,6 +391,16 @@ internal sealed class RecurringJobScheduler
         }
 
         return maxDelay;
+    }
+
+    private static TimeSpan Shorter(TimeSpan first, TimeSpan second)
+    {
+        if (second < first)
+        {
+            return second;
+        }
+
+        return first;
     }
 
     private static DateTimeOffset? Earliest(DateTimeOffset? first, DateTimeOffset? second)

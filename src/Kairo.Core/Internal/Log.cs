@@ -57,4 +57,19 @@ internal static partial class Log
 
     [LoggerMessage(18, LogLevel.Error, "Notification listener {Listener} stopped; workers fall back to polling.")]
     public static partial void NotificationListenerFailed(ILogger logger, Exception exception, string listener);
+
+    [LoggerMessage(19, LogLevel.Information, "Kairo server {ServerName} is now the leader of {ApplicationName}; it schedules the recurring jobs.")]
+    public static partial void LeadershipAcquired(ILogger logger, string serverName, string applicationName);
+
+    [LoggerMessage(20, LogLevel.Information, "Kairo server {ServerName} is no longer the leader of {ApplicationName}.")]
+    public static partial void LeadershipLost(ILogger logger, string serverName, string applicationName);
+
+    [LoggerMessage(21, LogLevel.Warning, "Removed {Count} server(s) that stopped sending heartbeats ({ServerIds}); released {JobCount} of their job(s) to other workers.")]
+    public static partial void DeadServersRemoved(ILogger logger, int count, string serverIds, int jobCount);
+
+    [LoggerMessage(22, LogLevel.Error, "The server heartbeat failed; it will try again. Until then this server does not lead.")]
+    public static partial void HeartbeatFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(23, LogLevel.Warning, "Could not remove this server or its leadership from storage; they expire after the server timeout.")]
+    public static partial void CoordinationCleanupFailed(ILogger logger, Exception exception);
 }

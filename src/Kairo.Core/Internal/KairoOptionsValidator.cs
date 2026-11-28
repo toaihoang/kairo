@@ -31,6 +31,19 @@ internal sealed class KairoOptionsValidator : IValidateOptions<KairoOptions>
             errors.Add("Kairo:ShutdownTimeout must not be negative.");
         }
 
+        AddErrorIfNotPositive(errors, options.HeartbeatInterval, nameof(KairoOptions.HeartbeatInterval));
+
+        // One late heartbeat must not make a live server look dead.
+        if (options.ServerTimeout < options.HeartbeatInterval * 2)
+        {
+            errors.Add("Kairo:ServerTimeout must be at least twice Kairo:HeartbeatInterval.");
+        }
+
+        if (options.ApplicationName is not null && string.IsNullOrWhiteSpace(options.ApplicationName))
+        {
+            errors.Add("Kairo:ApplicationName must not be empty when it is set.");
+        }
+
         if (options.DefaultMaxAttempts < 1)
         {
             errors.Add("Kairo:DefaultMaxAttempts must be at least 1.");

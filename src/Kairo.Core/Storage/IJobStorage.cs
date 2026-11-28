@@ -61,4 +61,31 @@ public interface IJobStorage
     /// Returns false, and changes nothing, when another scheduler advanced it first.
     /// </summary>
     Task<bool> TryAdvanceRecurringAsync(RecurringAdvance advance, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Takes the lock <paramref name="name"/> for <paramref name="owner"/> until <paramref name="expiresAt"/>,
+    /// when it is free, expired (its expiry is at or before <paramref name="now"/>), or already held by
+    /// <paramref name="owner"/>, which extends it. Returns false, and changes nothing, when another owner holds it.
+    /// </summary>
+    /// <remarks>Servers use it to elect a leader. Of many owners trying at once, exactly one succeeds.</remarks>
+    Task<bool> TryAcquireLockAsync(string name, string owner, DateTimeOffset now, DateTimeOffset expiresAt, CancellationToken cancellationToken);
+
+    /// <summary>Frees the lock <paramref name="name"/> when <paramref name="owner"/> holds it; otherwise does nothing.</summary>
+    Task ReleaseLockAsync(string name, string owner, CancellationToken cancellationToken);
+
+    /// <summary>Inserts or replaces a server in the registry, matched by <see cref="ServerRecord.Id"/>.</summary>
+    Task HeartbeatAsync(ServerRecord server, CancellationToken cancellationToken);
+
+    /// <summary>Returns the registered servers, ordered by id.</summary>
+    Task<IReadOnlyList<ServerRecord>> GetServersAsync(CancellationToken cancellationToken);
+
+    /// <summary>Removes a server from the registry, for example when it stops.</summary>
+    Task RemoveServerAsync(string serverId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the servers whose <see cref="ServerRecord.HeartbeatAt"/> is before <paramref name="heartbeatBefore"/>,
+    /// and ends the leases of their processing jobs at <paramref name="now"/>, so other workers can take those
+    /// jobs at once instead of waiting for the leases to expire.
+    /// </summary>
+    Task<DeadServerCleanup> RemoveDeadServersAsync(DateTimeOffset heartbeatBefore, DateTimeOffset now, CancellationToken cancellationToken);
 }

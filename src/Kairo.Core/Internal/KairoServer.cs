@@ -5,11 +5,14 @@ using Microsoft.Extensions.Logging;
 namespace Kairo.Internal;
 
 /// <summary>
-/// The hosted service that runs the queue workers, the lease renewer and the recurring scheduler.
+/// The hosted service that runs the queue workers, the lease renewer, the server coordinator
+/// (heartbeats and leader election) and the recurring scheduler.
 /// </summary>
 /// <remarks>
-/// Shutdown order: stop fetching, wait up to ShutdownTimeout for running jobs, cancel the jobs
-/// still running (they are given back to their queue), then stop renewing leases.
+/// Shutdown order: stop fetching and scheduling, give up leadership so another server takes over
+/// the recurring jobs, wait up to ShutdownTimeout for running jobs, cancel the jobs still running
+/// (they are given back to their queue), then stop renewing leases and heartbeats, and leave the
+/// server registry. Heartbeats run until the end, so the leader never takes a stopping server for dead.
 /// </remarks>
 internal sealed class KairoServer : IHostedService, IDisposable
 {
@@ -20,6 +23,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
     private readonly JobSignal _signal;
     private readonly LeaseRenewer _leaseRenewer;
     private readonly RecurringJobScheduler _scheduler;
+    private readonly ServerCoordinator _coordinator;
     private readonly IEnumerable<IJobNotificationListener> _notificationListeners;
     private readonly TimeProvider _timeProvider;
     private readonly ILoggerFactory _loggerFactory;
@@ -30,6 +34,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
     private readonly CancellationTokenSource _stopBackground = new CancellationTokenSource();
     private readonly List<Task> _workerTasks = new List<Task>();
     private readonly List<Task> _backgroundTasks = new List<Task>();
+    private Task _schedulerTask = Task.CompletedTask;
 
     public KairoServer(
         KairoServerContext server,
@@ -39,6 +44,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
         JobSignal signal,
         LeaseRenewer leaseRenewer,
         RecurringJobScheduler scheduler,
+        ServerCoordinator coordinator,
         IEnumerable<IJobNotificationListener> notificationListeners,
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory)
@@ -50,6 +56,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
         _signal = signal;
         _leaseRenewer = leaseRenewer;
         _scheduler = scheduler;
+        _coordinator = coordinator;
         _notificationListeners = notificationListeners;
         _timeProvider = timeProvider;
         _loggerFactory = loggerFactory;
@@ -76,7 +83,8 @@ internal sealed class KairoServer : IHostedService, IDisposable
         }
 
         _backgroundTasks.Add(Task.Run(() => _leaseRenewer.RunAsync(_stopBackground.Token), CancellationToken.None));
-        _backgroundTasks.Add(Task.Run(() => _scheduler.RunAsync(_stopFetching.Token), CancellationToken.None));
+        _backgroundTasks.Add(Task.Run(() => _coordinator.RunAsync(_stopBackground.Token), CancellationToken.None));
+        _schedulerTask = Task.Run(() => _scheduler.RunAsync(_stopFetching.Token), CancellationToken.None);
 
         // Storage notifications (for example from other processes) wake the workers like local enqueues do.
         foreach (IJobNotificationListener listener in _notificationListeners)
@@ -93,6 +101,10 @@ internal sealed class KairoServer : IHostedService, IDisposable
     {
         await _stopFetching.CancelAsync().ConfigureAwait(false);
         await Task.WhenAll(_workerTasks).ConfigureAwait(false);
+        await _schedulerTask.ConfigureAwait(false);
+
+        // The scheduler has stopped, so another server can take over the recurring jobs now.
+        await _coordinator.ResignAsync(cancellationToken).ConfigureAwait(false);
 
         bool allJobsFinished = await WaitForRunningJobsAsync(cancellationToken).ConfigureAwait(false);
         if (!allJobsFinished)
@@ -103,6 +115,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
         // Leases are renewed until here, so jobs that were still finishing kept their leases.
         await _stopBackground.CancelAsync().ConfigureAwait(false);
         await Task.WhenAll(_backgroundTasks).ConfigureAwait(false);
+        await _coordinator.LeaveAsync(cancellationToken).ConfigureAwait(false);
 
         Log.ServerStopped(_logger, _server.Options.ServerName);
     }

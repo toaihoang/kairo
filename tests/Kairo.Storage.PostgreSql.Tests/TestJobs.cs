@@ -53,6 +53,23 @@ public sealed class RecordingJob : IJob<string>
     }
 }
 
+/// <summary>A recurring job that records the occurrence it runs for.</summary>
+public sealed class OccurrenceJob : IJob
+{
+    private readonly JobProbe _probe;
+
+    public OccurrenceJob(JobProbe probe)
+    {
+        _probe = probe;
+    }
+
+    public Task ExecuteAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        _probe.RecordPayload(context.ScheduledAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        return Task.CompletedTask;
+    }
+}
+
 /// <summary>Fails on its first attempt and succeeds on the next one.</summary>
 public sealed class FlakyJob : IJob<string>
 {

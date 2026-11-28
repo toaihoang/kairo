@@ -33,6 +33,26 @@ public sealed class KairoOptions
     /// <summary>An occurrence older than this is "missed", and <see cref="Misfire"/> decides what happens to it.</summary>
     public TimeSpan MisfireThreshold { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// The application this server belongs to. The servers of one application elect a leader, and only
+    /// the leader schedules the application's recurring jobs. Defaults to the host's application name
+    /// (the entry assembly name), so set it only when one application runs under several names.
+    /// </summary>
+    public string? ApplicationName { get; set; }
+
+    /// <summary>
+    /// How often the server records in storage that it is alive. The leader also renews its leadership
+    /// and looks for dead servers at this interval.
+    /// </summary>
+    public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// A server without a heartbeat for this long is dead: the leader removes it, and the jobs it was
+    /// running go to other servers at once instead of after <see cref="LeaseDuration"/>. A dead leader
+    /// is replaced after this time too. Must be at least twice <see cref="HeartbeatInterval"/>.
+    /// </summary>
+    public TimeSpan ServerTimeout { get; set; } = TimeSpan.FromMinutes(1);
+
     /// <summary>The number of attempts for jobs that do not set <see cref="JobOptions.MaxAttempts"/>.</summary>
     public int DefaultMaxAttempts { get; set; } = 5;
 

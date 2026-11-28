@@ -2,7 +2,7 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), and PostgreSQL storage (phase 3). Multi-server coordination comes next.
+> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), and PostgreSQL storage (phase 3), and multi-server coordination (phase 4).
 
 ## Quick start
 ```csharp
@@ -106,8 +106,31 @@ services.AddKairo(kairo => kairo
   await transaction.CommitAsync();   // the job exists only from here on
   ```
 
+## Running several servers
+Servers that share one storage coordinate through it; there is nothing else to set up:
+
+- **Each job runs on one server at a time.** A worker owns a job through a lease, which it renews while the job runs.
+- **Every server sends a heartbeat** every `HeartbeatInterval` (15 seconds) to the server registry (`IJobStorage.GetServersAsync`).
+- **One leader per application** schedules the recurring jobs. Leadership is a lock in storage that the leader renews with every heartbeat. When the leader stops, it gives up the lock at once; when it crashes, another server takes over after `ServerTimeout` (1 minute).
+- **Dead servers are cleaned up by the leader.** A server without a heartbeat for `ServerTimeout` is removed, and the jobs it was running go to other servers right away, instead of after their lease (`LeaseDuration`, 5 minutes).
+
+```json
+{
+  "Kairo": {
+    "HeartbeatInterval": "00:00:15",
+    "ServerTimeout": "00:01:00",
+    "ApplicationName": "shop"
+  }
+}
+```
+
+- **The application name** defaults to the host's application name (the entry assembly name). Servers of different applications can share one storage; each application elects its own leader and schedules only its own recurring jobs.
+- **During a rolling deploy,** an old leader schedules only the recurring jobs it knows. A new recurring job starts when a server of the new version leads.
+- **Leadership is an optimization, not the safety net.** Each recurring tick is a compare-and-set in storage, so even two servers that briefly both think they lead never create an occurrence twice.
+- **Keep the server clocks in sync (NTP).** Leases, heartbeats and leadership compare times written by different servers.
+
 ## Writing a storage provider
-Implement `IJobStorage`, then run the shared conformance tests from `Kairo.Storage.Testing` against it:
+Implement `IJobStorage` (jobs, recurring jobs, locks and the server registry), then run the shared conformance tests from `Kairo.Storage.Testing` against it:
 
 ```csharp
 public class MyStorageConformanceTests : JobStorageConformanceTests

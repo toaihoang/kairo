@@ -282,6 +282,112 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return true;
     }
 
+    public async Task<bool> TryAcquireLockAsync(string name, string owner, DateTimeOffset now, DateTimeOffset expiresAt, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(owner);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.TryAcquireLock, connection);
+        PostgreSqlParameters.AddText(command, "name", name);
+        PostgreSqlParameters.AddText(command, "owner", owner);
+        PostgreSqlParameters.AddTime(command, "now", now);
+        PostgreSqlParameters.AddTime(command, "expires_at", expiresAt);
+
+        object? acquired = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return acquired is not null;
+    }
+
+    public async Task ReleaseLockAsync(string name, string owner, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.ReleaseLock, connection);
+        PostgreSqlParameters.AddText(command, "name", name);
+        PostgreSqlParameters.AddText(command, "owner", owner);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task HeartbeatAsync(ServerRecord server, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.Heartbeat, connection);
+        PostgreSqlParameters.AddText(command, "id", server.Id);
+        PostgreSqlParameters.AddText(command, "name", server.Name);
+        PostgreSqlParameters.AddText(command, "application_name", server.ApplicationName);
+        PostgreSqlParameters.AddTextArray(command, "queues", server.Queues);
+        PostgreSqlParameters.AddInteger(command, "worker_count", server.WorkerCount);
+        PostgreSqlParameters.AddTime(command, "started_at", server.StartedAt);
+        PostgreSqlParameters.AddTime(command, "heartbeat_at", server.HeartbeatAt);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<ServerRecord>> GetServersAsync(CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.GetServers, connection);
+
+        List<ServerRecord> servers = new List<ServerRecord>();
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            servers.Add(PostgreSqlRecordReader.ReadServer(reader));
+        }
+
+        return servers;
+    }
+
+    public async Task RemoveServerAsync(string serverId, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.RemoveServer, connection);
+        PostgreSqlParameters.AddText(command, "id", serverId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<DeadServerCleanup> RemoveDeadServersAsync(DateTimeOffset heartbeatBefore, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        string[] serverIds;
+        int releasedJobCount;
+        string[] releasedQueues;
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.RemoveDeadServers, connection))
+        {
+            PostgreSqlParameters.AddTime(command, "heartbeat_before", heartbeatBefore);
+            PostgreSqlParameters.AddTime(command, "now", now);
+
+            await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            serverIds = reader.GetFieldValue<string[]>(0);
+            releasedJobCount = reader.GetInt32(1);
+            releasedQueues = reader.GetFieldValue<string[]>(2);
+        }
+
+        if (serverIds.Length == 0)
+        {
+            return DeadServerCleanup.None;
+        }
+
+        // The released jobs are due now; wake the workers of the other servers.
+        foreach (string queue in releasedQueues)
+        {
+            await NotifyAsync(connection, transaction: null, queue, cancellationToken).ConfigureAwait(false);
+        }
+
+        return new DeadServerCleanup(serverIds, releasedJobCount);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)

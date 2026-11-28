@@ -49,6 +49,7 @@ public static class KairoServiceCollectionExtensions
         services.AddSingleton<KairoServerContext>();
         services.AddSingleton<JobExecutor>();
         services.AddSingleton<LeaseRenewer>();
+        services.AddSingleton<ServerCoordinator>();
         services.AddSingleton<RecurringJobScheduler>();
         services.AddSingleton<IJobClient, JobClient>();
         services.AddHostedService<KairoServer>();

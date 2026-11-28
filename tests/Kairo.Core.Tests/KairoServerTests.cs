@@ -1,4 +1,5 @@
 using Kairo.Storage;
+using Kairo.Storage.InMemory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -83,6 +84,60 @@ public class KairoServerTests
     }
 
     [Fact]
+    public async Task RecurringJobs_AreScheduledOnlyByTheLeader()
+    {
+        // Another server of the same application leads, for a long time.
+        InMemoryJobStorage storage = new InMemoryJobStorage();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        await storage.TryAcquireLockAsync("leader:gated", "other-server", now, now.AddHours(1), CancellationToken.None);
+
+        using IHost host = BuildHost(kairo => kairo
+            .UseStorage(serviceProvider => storage)
+            .AddRecurringJob<RecordingJob>("every-second", schedule => schedule.EverySeconds(1))
+            .Configure(options =>
+            {
+                options.ApplicationName = "gated";
+                options.HeartbeatInterval = TimeSpan.FromMilliseconds(100);
+                options.ServerTimeout = TimeSpan.FromSeconds(1);
+            }));
+        await host.StartAsync();
+
+        // Every second is due, but this server does not lead.
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        Assert.Empty(_probe.Runs);
+
+        // The leader stops; this server takes over on its next heartbeat.
+        await storage.ReleaseLockAsync("leader:gated", "other-server", CancellationToken.None);
+        await _probe.WaitForRunsAsync(1, s_waitTimeout);
+        await host.StopAsync();
+
+        Assert.All(_probe.Runs, run => Assert.Equal("every-second", run.RecurringJobName));
+    }
+
+    [Fact]
+    public async Task StoppedServer_LeavesTheRegistry_AndGivesUpLeadership()
+    {
+        InMemoryJobStorage storage = new InMemoryJobStorage();
+        using IHost host = BuildHost(kairo => kairo
+            .UseStorage(serviceProvider => storage)
+            .AddJob<RecordingJob>()
+            .Configure(options => options.ApplicationName = "leaving"));
+        await host.StartAsync();
+
+        using CancellationTokenSource deadline = new CancellationTokenSource(s_waitTimeout);
+        while ((await storage.GetServersAsync(CancellationToken.None)).Count == 0)
+        {
+            await Task.Delay(10, deadline.Token);
+        }
+
+        await host.StopAsync();
+
+        Assert.Empty(await storage.GetServersAsync(CancellationToken.None));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Assert.True(await storage.TryAcquireLockAsync("leader:leaving", "next-server", now, now.AddMinutes(1), CancellationToken.None));
+    }
+
+    [Fact]
     public async Task InvalidOptions_FailStartup()
     {
         using IHost host = BuildHost(kairo => kairo
@@ -91,6 +146,21 @@ public class KairoServerTests
 
         OptionsValidationException exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
         Assert.Contains("WorkerCount", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ServerTimeout_ShorterThanTwoHeartbeats_FailsStartup()
+    {
+        using IHost host = BuildHost(kairo => kairo
+            .AddJob<RecordingJob>()
+            .Configure(options =>
+            {
+                options.HeartbeatInterval = TimeSpan.FromSeconds(30);
+                options.ServerTimeout = TimeSpan.FromSeconds(59);
+            }));
+
+        OptionsValidationException exception = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+        Assert.Contains("ServerTimeout", exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]
