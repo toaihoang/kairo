@@ -102,6 +102,26 @@ jobs:
           curl -sf http://localhost:5001/kairo/ | grep -q "Overview - Kairo"
           curl -sf "http://localhost:5001/kairo/jobs/$job_id" | grep -q "Succeeded"
 
+      # The JSON file storage under Native AOT: a finished job must still be there after a restart.
+      # SIGTERM, not SIGINT: a background job of a non-interactive shell ignores SIGINT.
+      - name: Smoke test AOT sample on a JSON file
+        env:
+          KairoJsonFile: ${{ runner.temp }}/kairo/jobs.json
+        run: |
+          ./aot/Kairo.Samples.MinimalApi --urls http://localhost:5002 &
+          pid=$!
+          for _ in $(seq 1 30); do curl -sf http://localhost:5002/ > /dev/null && break; sleep 1; done
+          job_id=$(curl -sf -X POST "http://localhost:5002/welcome?email=retry@example.com" | awk '{print $3}')
+          sleep 5
+          curl -sf "http://localhost:5002/jobs/$job_id" | grep -q "Succeeded, attempt 2"
+          kill -TERM "$pid"
+          wait "$pid" || true
+          ./aot/Kairo.Samples.MinimalApi --urls http://localhost:5002 &
+          for _ in $(seq 1 30); do curl -sf http://localhost:5002/ > /dev/null && break; sleep 1; done
+          result=$(curl -sf "http://localhost:5002/jobs/$job_id")
+          echo "After the restart: $result"
+          echo "$result" | grep -q "Succeeded, attempt 2"
+
   # Runs only for a v* tag, after every check passed. Needs the NUGET_API_KEY secret; the "nuget" environment
   # can require an approval in the repository settings before anything is published.
   publish:

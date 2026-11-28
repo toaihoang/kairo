@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kairo.Storage.JsonFile\Kairo.Storage.JsonFile.csproj" />
+    <ProjectReference Include="..\..\src\Kairo.Storage.Testing\Kairo.Storage.Testing.csproj" />
+    <ProjectReference Include="..\..\src\Kairo.Testing\Kairo.Testing.csproj" />
+  </ItemGroup>
+
+</Project>

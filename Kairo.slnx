@@ -8,6 +8,7 @@
     <Project Path="src/Kairo.Dashboard/Kairo.Dashboard.csproj" />
     <Project Path="src/Kairo.SourceGenerator/Kairo.SourceGenerator.csproj" />
     <Project Path="src/Kairo.Storage.InMemory/Kairo.Storage.InMemory.csproj" />
+    <Project Path="src/Kairo.Storage.JsonFile/Kairo.Storage.JsonFile.csproj" />
     <Project Path="src/Kairo.Storage.PostgreSql/Kairo.Storage.PostgreSql.csproj" />
     <Project Path="src/Kairo.Storage.SqlServer/Kairo.Storage.SqlServer.csproj" />
     <Project Path="src/Kairo.Storage.Testing/Kairo.Storage.Testing.csproj" />
@@ -17,6 +18,7 @@
     <Project Path="tests/Kairo.Core.Tests/Kairo.Core.Tests.csproj" />
     <Project Path="tests/Kairo.Dashboard.Tests/Kairo.Dashboard.Tests.csproj" />
     <Project Path="tests/Kairo.SourceGenerator.Tests/Kairo.SourceGenerator.Tests.csproj" />
+    <Project Path="tests/Kairo.Storage.JsonFile.Tests/Kairo.Storage.JsonFile.Tests.csproj" />
     <Project Path="tests/Kairo.Storage.PostgreSql.Tests/Kairo.Storage.PostgreSql.Tests.csproj" />
     <Project Path="tests/Kairo.Storage.SqlServer.Tests/Kairo.Storage.SqlServer.Tests.csproj" />
   </Folder>

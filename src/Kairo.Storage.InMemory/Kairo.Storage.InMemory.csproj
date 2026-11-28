@@ -4,4 +4,9 @@
     <ProjectReference Include="..\Kairo.Core\Kairo.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The JSON file storage keeps its records in an InMemoryJobStorage and logs its changes. -->
+    <InternalsVisibleTo Include="Kairo.Storage.JsonFile" />
+  </ItemGroup>
+
 </Project>

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Durable storage for Kairo in a JSON file, for one process without a database: an in-memory store with a journal that is flushed to disk before each call returns.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kairo.Core\Kairo.Core.csproj" />
+    <ProjectReference Include="..\Kairo.Storage.InMemory\Kairo.Storage.InMemory.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kairo.Storage.JsonFile.Tests" />
+  </ItemGroup>
+
+</Project>

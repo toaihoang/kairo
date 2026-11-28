@@ -1,0 +1,37 @@
+#nullable enable
+Kairo.JsonFileKairoBuilderExtensions
+Kairo.Storage.JsonFile.JsonFileJobStorage
+Kairo.Storage.JsonFile.JsonFileJobStorage.AcquireAsync(Kairo.Storage.AcquireRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.CompactAsync() -> System.Threading.Tasks.Task!
+Kairo.Storage.JsonFile.JsonFileJobStorage.CountJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobCount!>!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.CreateAsync(Kairo.Storage.JobRecord! job, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.DeleteFinishedJobsAsync(Kairo.JobState state, System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.Dispose() -> void
+Kairo.Storage.JsonFile.JsonFileJobStorage.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Kairo.Storage.JsonFile.JsonFileJobStorage.GetAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.JobRecord?>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.GetHistoryAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobHistoryEntry!>!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.GetLockOwnerAsync(string! name, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.GetRecurringAsync(string! name, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.RecurringJobRecord?>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.GetRecurringJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.RecurringJobRecord!>!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.GetServersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.ServerRecord!>!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.HeartbeatAsync(Kairo.Storage.ServerRecord! server, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.JsonFile.JsonFileJobStorage.JsonFileJobStorage(Kairo.Storage.JsonFile.JsonFileStorageOptions! options) -> void
+Kairo.Storage.JsonFile.JsonFileJobStorage.ListJobsAsync(Kairo.Storage.JobQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.ReleaseLockAsync(string! name, string! owner, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.JsonFile.JsonFileJobStorage.RemoveDeadServersAsync(System.DateTimeOffset heartbeatBefore, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.DeadServerCleanup!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.RemoveServerAsync(string! serverId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.JsonFile.JsonFileJobStorage.RenewLeasesAsync(string! owner, System.Collections.Generic.IReadOnlyCollection<string!>! jobIds, System.DateTimeOffset leaseExpiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyCollection<string!>!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.RequeueAsync(string! jobId, System.DateTimeOffset now, string! reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.SaveRecurringAsync(Kairo.Storage.RecurringJobRecord! record, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.JsonFile.JsonFileJobStorage.SetRecurringPausedAsync(string! name, bool isPaused, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.SnapshotPath.get -> string!
+Kairo.Storage.JsonFile.JsonFileJobStorage.TransitionAsync(Kairo.Storage.JobTransition! transition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.TryAcquireLockAsync(string! name, string! owner, System.DateTimeOffset now, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.TryAdvanceRecurringAsync(Kairo.Storage.RecurringAdvance! advance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.JsonFile.JsonFileStorageOptions
+Kairo.Storage.JsonFile.JsonFileStorageOptions.CompactAfterEntries.get -> int
+Kairo.Storage.JsonFile.JsonFileStorageOptions.CompactAfterEntries.set -> void
+Kairo.Storage.JsonFile.JsonFileStorageOptions.JsonFileStorageOptions() -> void
+Kairo.Storage.JsonFile.JsonFileStorageOptions.Path.get -> string?
+Kairo.Storage.JsonFile.JsonFileStorageOptions.Path.set -> void
+static Kairo.JsonFileKairoBuilderExtensions.UseJsonFileStorage(this Kairo.KairoBuilder! builder, string! path, System.Action<Kairo.Storage.JsonFile.JsonFileStorageOptions!>? configure = null) -> Kairo.KairoBuilder!

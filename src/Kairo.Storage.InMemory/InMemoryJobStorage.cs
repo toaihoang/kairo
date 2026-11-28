@@ -9,10 +9,14 @@ namespace Kairo.Storage.InMemory;
 /// One lock guards all state, which makes every operation atomic. Methods whose names end in
 /// "WhileLocked" must only be called while holding that lock. Waiting jobs are indexed per queue,
 /// sorted by due time, so acquiring does not scan the finished jobs.
+/// Every change to the stored records (jobs, history, recurring jobs, locks and servers) goes through
+/// one of the Put/Remove methods, which also report it to the change log, if there is one: that is how
+/// the JSON file storage keeps a durable copy. The indexes are not reported; they follow from the jobs.
 /// </remarks>
 public sealed class InMemoryJobStorage : IJobStorage
 {
     private readonly Lock _lock = new Lock();
+    private readonly IInMemoryChangeLog? _changeLog;
     private readonly Dictionary<string, JobRecord> _jobs = new Dictionary<string, JobRecord>(StringComparer.Ordinal);
     private readonly Dictionary<string, List<JobHistoryEntry>> _history = new Dictionary<string, List<JobHistoryEntry>>(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _jobIdsByIdempotencyKey = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -25,6 +29,17 @@ public sealed class InMemoryJobStorage : IJobStorage
 
     // Increases with every waiting job, so jobs with the same due time keep their insertion order.
     private long _waitingSequence;
+
+    /// <summary>Creates an empty storage.</summary>
+    public InMemoryJobStorage()
+    {
+    }
+
+    /// <summary>Creates an empty storage that reports every change to <paramref name="changeLog"/>, while it holds its lock.</summary>
+    internal InMemoryJobStorage(IInMemoryChangeLog changeLog)
+    {
+        _changeLog = changeLog;
+    }
 
     /// <inheritdoc/>
     public Task<string> CreateAsync(JobRecord job, CancellationToken cancellationToken)
@@ -97,7 +112,7 @@ public sealed class InMemoryJobStorage : IJobStorage
                     continue;
                 }
 
-                _jobs[jobId] = job with { LeaseExpiresAt = leaseExpiresAt };
+                PutJobWhileLocked(job with { LeaseExpiresAt = leaseExpiresAt });
                 renewedJobIds.Add(jobId);
             }
         }
@@ -124,7 +139,7 @@ public sealed class InMemoryJobStorage : IJobStorage
             }
 
             JobRecord updated = ApplyTransition(job, transition);
-            _jobs[job.Id] = updated;
+            PutJobWhileLocked(updated);
             _processingJobIds.Remove(job.Id);
 
             if (!updated.State.IsTerminal())
@@ -198,7 +213,7 @@ public sealed class InMemoryJobStorage : IJobStorage
 
         lock (_lock)
         {
-            _recurringJobs[record.Name] = record;
+            PutRecurringJobWhileLocked(record);
         }
 
         return Task.CompletedTask;
@@ -228,12 +243,12 @@ public sealed class InMemoryJobStorage : IJobStorage
                 lastJobId = CreateJobWhileLocked(job);
             }
 
-            _recurringJobs[advance.Name] = record with
+            PutRecurringJobWhileLocked(record with
             {
                 NextRunAt = advance.NextRunAt,
                 LastJobId = lastJobId,
                 UpdatedAt = advance.Now,
-            };
+            });
             return Task.FromResult(true);
         }
     }
@@ -256,7 +271,7 @@ public sealed class InMemoryJobStorage : IJobStorage
                 }
             }
 
-            _locks[name] = new HeldLock(owner, expiresAt);
+            PutLockWhileLocked(name, new HeldLock(owner, expiresAt));
             return Task.FromResult(true);
         }
     }
@@ -268,7 +283,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         {
             if (_locks.TryGetValue(name, out HeldLock? held) && string.Equals(held.Owner, owner, StringComparison.Ordinal))
             {
-                _locks.Remove(name);
+                RemoveLockWhileLocked(name);
             }
         }
 
@@ -284,7 +299,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         ServerRecord stored = server with { Queues = server.Queues.ToArray() };
         lock (_lock)
         {
-            _servers[server.Id] = stored;
+            PutServerWhileLocked(stored);
         }
 
         return Task.CompletedTask;
@@ -308,7 +323,7 @@ public sealed class InMemoryJobStorage : IJobStorage
     {
         lock (_lock)
         {
-            _servers.Remove(serverId);
+            RemoveServerWhileLocked(serverId);
         }
 
         return Task.CompletedTask;
@@ -335,7 +350,7 @@ public sealed class InMemoryJobStorage : IJobStorage
 
             foreach (string serverId in deadServerIds)
             {
-                _servers.Remove(serverId);
+                RemoveServerWhileLocked(serverId);
             }
 
             int releasedJobCount = ReleaseLeasesWhileLocked(deadServerIds, now);
@@ -462,7 +477,7 @@ public sealed class InMemoryJobStorage : IJobStorage
                 Attempt = 0,
                 CompletedAt = null,
             };
-            _jobs[jobId] = requeued;
+            PutJobWhileLocked(requeued);
             AddWaitingJobWhileLocked(requeued);
             AddHistoryWhileLocked(jobId, new JobHistoryEntry(now, JobState.Enqueued, Reason: reason));
             return Task.FromResult(true);
@@ -479,9 +494,118 @@ public sealed class InMemoryJobStorage : IJobStorage
                 return Task.FromResult(false);
             }
 
-            _recurringJobs[name] = record with { IsPaused = isPaused, UpdatedAt = now };
+            PutRecurringJobWhileLocked(record with { IsPaused = isPaused, UpdatedAt = now });
             return Task.FromResult(true);
         }
+    }
+
+    /// <summary>
+    /// Copies every stored record. <paramref name="whileLocked"/> runs before the lock is released, so the
+    /// caller can mark which reported changes the copy already contains.
+    /// </summary>
+    internal InMemorySnapshot Export(Action? whileLocked = null)
+    {
+        lock (_lock)
+        {
+            Dictionary<string, IReadOnlyList<JobHistoryEntry>> history = new Dictionary<string, IReadOnlyList<JobHistoryEntry>>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, List<JobHistoryEntry>> entries in _history)
+            {
+                history[entries.Key] = entries.Value.ToArray();
+            }
+
+            List<LockSnapshot> locks = new List<LockSnapshot>();
+            foreach (KeyValuePair<string, HeldLock> held in _locks)
+            {
+                locks.Add(new LockSnapshot(held.Key, held.Value.Owner, held.Value.ExpiresAt));
+            }
+
+            InMemorySnapshot snapshot = new InMemorySnapshot(
+                _jobs.Values.ToArray(),
+                history,
+                _recurringJobs.Values.ToArray(),
+                locks,
+                _servers.Values.ToArray());
+
+            if (whileLocked is not null)
+            {
+                whileLocked();
+            }
+
+            return snapshot;
+        }
+    }
+
+    /// <summary>
+    /// Loads records into this storage, which must be empty, and rebuilds the indexes from the jobs.
+    /// Nothing is reported to the change log: the records came from it.
+    /// </summary>
+    internal void Import(InMemorySnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        lock (_lock)
+        {
+            if (_jobs.Count > 0 || _recurringJobs.Count > 0 || _locks.Count > 0 || _servers.Count > 0)
+            {
+                throw new InvalidOperationException("Records can only be imported into an empty storage.");
+            }
+
+            // Waiting jobs with the same due time are taken in creation order, as before the restart.
+            List<JobRecord> jobs = snapshot.Jobs.ToList();
+            jobs.Sort(CompareByCreation);
+            foreach (JobRecord job in jobs)
+            {
+                _jobs[job.Id] = job;
+                if (job.IdempotencyKey is not null)
+                {
+                    _jobIdsByIdempotencyKey[job.IdempotencyKey] = job.Id;
+                }
+
+                if (job.State.IsWaiting())
+                {
+                    AddWaitingJobWhileLocked(job);
+                }
+                else if (job.State == JobState.Processing)
+                {
+                    _processingJobIds.Add(job.Id);
+                }
+                else if (job.State == JobState.Awaiting)
+                {
+                    AddAwaitingJobWhileLocked(job);
+                }
+            }
+
+            foreach (KeyValuePair<string, IReadOnlyList<JobHistoryEntry>> entries in snapshot.History)
+            {
+                _history[entries.Key] = entries.Value.ToList();
+            }
+
+            foreach (RecurringJobRecord record in snapshot.RecurringJobs)
+            {
+                _recurringJobs[record.Name] = record;
+            }
+
+            foreach (LockSnapshot held in snapshot.Locks)
+            {
+                _locks[held.Name] = new HeldLock(held.Owner, held.ExpiresAt);
+            }
+
+            foreach (ServerRecord server in snapshot.Servers)
+            {
+                _servers[server.Id] = server;
+            }
+        }
+    }
+
+    private static int CompareByCreation(JobRecord first, JobRecord second)
+    {
+        int byCreatedAt = first.CreatedAt.CompareTo(second.CreatedAt);
+        if (byCreatedAt != 0)
+        {
+            return byCreatedAt;
+        }
+
+        return string.CompareOrdinal(first.Id, second.Id);
     }
 
     /// <summary>Removes a finished job from every index; it is in neither the waiting nor the processing index.</summary>
@@ -490,6 +614,7 @@ public sealed class InMemoryJobStorage : IJobStorage
         _jobs.Remove(job.Id);
         _history.Remove(job.Id);
         _awaitingJobIdsByParent.Remove(job.Id);
+        _changeLog?.JobDeleted(job.Id);
 
         if (job.IdempotencyKey is not null
             && _jobIdsByIdempotencyKey.TryGetValue(job.IdempotencyKey, out string? keyOwner)
@@ -569,7 +694,7 @@ public sealed class InMemoryJobStorage : IJobStorage
                 continue;
             }
 
-            _jobs[jobId] = job with { LeaseExpiresAt = now };
+            PutJobWhileLocked(job with { LeaseExpiresAt = now });
             released++;
         }
 
@@ -671,7 +796,7 @@ public sealed class InMemoryJobStorage : IJobStorage
             }
         }
 
-        _jobs.Add(job.Id, job);
+        PutJobWhileLocked(job);
         if (job.IdempotencyKey is not null)
         {
             _jobIdsByIdempotencyKey.Add(job.IdempotencyKey, job.Id);
@@ -722,7 +847,7 @@ public sealed class InMemoryJobStorage : IJobStorage
             foreach (string childId in children)
             {
                 ResolvedContinuation resolved = ContinuationRules.Resolve(_jobs[childId], finished.State, now);
-                _jobs[childId] = resolved.Job;
+                PutJobWhileLocked(resolved.Job);
                 AddHistoryWhileLocked(childId, new JobHistoryEntry(now, resolved.Job.State, Reason: resolved.Reason));
 
                 if (resolved.Job.State == JobState.Enqueued)
@@ -812,7 +937,7 @@ public sealed class InMemoryJobStorage : IJobStorage
             LeaseExpiresAt = request.Now + request.LeaseDuration,
         };
 
-        _jobs[job.Id] = taken;
+        PutJobWhileLocked(taken);
         _processingJobIds.Add(job.Id);
         AddHistoryWhileLocked(job.Id, new JobHistoryEntry(request.Now, JobState.Processing, request.Owner, reason));
         return taken;
@@ -839,6 +964,45 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
 
         entries.Add(entry);
+        _changeLog?.HistoryAdded(jobId, entry);
+    }
+
+    private void PutJobWhileLocked(JobRecord job)
+    {
+        _jobs[job.Id] = job;
+        _changeLog?.JobChanged(job);
+    }
+
+    private void PutRecurringJobWhileLocked(RecurringJobRecord record)
+    {
+        _recurringJobs[record.Name] = record;
+        _changeLog?.RecurringJobChanged(record);
+    }
+
+    private void PutLockWhileLocked(string name, HeldLock held)
+    {
+        _locks[name] = held;
+        _changeLog?.LockChanged(new LockSnapshot(name, held.Owner, held.ExpiresAt));
+    }
+
+    private void RemoveLockWhileLocked(string name)
+    {
+        _locks.Remove(name);
+        _changeLog?.LockRemoved(name);
+    }
+
+    private void PutServerWhileLocked(ServerRecord server)
+    {
+        _servers[server.Id] = server;
+        _changeLog?.ServerChanged(server);
+    }
+
+    private void RemoveServerWhileLocked(string serverId)
+    {
+        if (_servers.Remove(serverId))
+        {
+            _changeLog?.ServerRemoved(serverId);
+        }
     }
 
     /// <summary>A job in the waiting index, ordered by due time, then by insertion order.</summary>

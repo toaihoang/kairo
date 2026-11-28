@@ -4,12 +4,13 @@ using Kairo.Storage;
 
 WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
 
-// With ConnectionStrings:Kairo set (for example ConnectionStrings__Kairo="Host=localhost;Username=postgres;Password=..."),
-// jobs are stored in PostgreSQL; otherwise in memory.
+// Storage: PostgreSQL with ConnectionStrings:Kairo (ConnectionStrings__Kairo="Host=localhost;Username=postgres;Password=..."),
+// a JSON file with KairoJsonFile (KairoJsonFile=data/kairo.json), otherwise in memory.
 string? postgreSqlConnectionString = builder.Configuration.GetConnectionString("Kairo");
+string? jsonFilePath = builder.Configuration["KairoJsonFile"];
 
 builder.Services.AddKairo(builder.Configuration.GetSection(KairoOptions.SectionName), kairo => kairo
-    .UseSampleStorage(postgreSqlConnectionString)
+    .UseSampleStorage(postgreSqlConnectionString, jsonFilePath)
     .AddJsonTypeInfoResolver(SampleJsonContext.Default)
 
     // Jobs marked with [Job] (HeartbeatJob). Call it before AddRecurringJob for those jobs.
@@ -72,13 +73,18 @@ app.Run();
 
 internal static class SampleStorage
 {
-    public static KairoBuilder UseSampleStorage(this KairoBuilder kairo, string? postgreSqlConnectionString)
+    public static KairoBuilder UseSampleStorage(this KairoBuilder kairo, string? postgreSqlConnectionString, string? jsonFilePath)
     {
-        if (string.IsNullOrWhiteSpace(postgreSqlConnectionString))
+        if (!string.IsNullOrWhiteSpace(postgreSqlConnectionString))
         {
-            return kairo.UseInMemoryStorage();
+            return kairo.UsePostgreSqlStorage(postgreSqlConnectionString);
         }
 
-        return kairo.UsePostgreSqlStorage(postgreSqlConnectionString);
+        if (!string.IsNullOrWhiteSpace(jsonFilePath))
+        {
+            return kairo.UseJsonFileStorage(jsonFilePath);
+        }
+
+        return kairo.UseInMemoryStorage();
     }
 }
