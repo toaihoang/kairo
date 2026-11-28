@@ -57,6 +57,7 @@ jobs:
           echo "$result"
           echo "$result" | grep -q "Succeeded, attempt 2"
           curl -sf http://localhost:5000/health | grep -q Healthy
+          curl -sf http://localhost:5000/kairo/ | grep -q "Overview - Kairo"
 
       # The same check with PostgreSQL storage: Npgsql, the migrations and LISTEN/NOTIFY under Native AOT.
       - name: Smoke test AOT sample on PostgreSQL
@@ -71,3 +72,5 @@ jobs:
           echo "$result"
           echo "$result" | grep -q "Succeeded, attempt 2"
           curl -sf http://localhost:5001/health | grep -q Healthy
+          curl -sf http://localhost:5001/kairo/ | grep -q "Overview - Kairo"
+          curl -sf "http://localhost:5001/kairo/jobs/$job_id" | grep -q "Succeeded"

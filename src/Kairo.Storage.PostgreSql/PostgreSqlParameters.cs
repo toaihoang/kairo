@@ -30,6 +30,17 @@ internal static class PostgreSqlParameters
         Add(command, name, NpgsqlDbType.Smallint, (short)value);
     }
 
+    public static void AddNullableSmallInt(NpgsqlCommand command, string name, int? value)
+    {
+        object? boxed = null;
+        if (value.HasValue)
+        {
+            boxed = (short)value.Value;
+        }
+
+        Add(command, name, NpgsqlDbType.Smallint, boxed);
+    }
+
     public static void AddBoolean(NpgsqlCommand command, string name, bool value)
     {
         Add(command, name, NpgsqlDbType.Boolean, value);

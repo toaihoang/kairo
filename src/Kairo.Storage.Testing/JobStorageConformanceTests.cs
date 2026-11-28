@@ -745,6 +745,91 @@ public abstract class JobStorageConformanceTests
         }
     }
 
+    [Fact]
+    public async Task GetLockOwner_ReturnsTheOwnerUntilTheLockExpires()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.TryAcquireLockAsync("leader", "a", Now, Now.AddMinutes(1), CancellationToken.None);
+
+        Assert.Equal("a", await storage.GetLockOwnerAsync("leader", Now.AddSeconds(59), CancellationToken.None));
+        Assert.Null(await storage.GetLockOwnerAsync("leader", Now.AddMinutes(1), CancellationToken.None));
+        Assert.Null(await storage.GetLockOwnerAsync("missing", Now, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CountJobs_CountsEveryQueueAndState()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(NewJob("a-1", Now, queue: "a"), CancellationToken.None);
+        await storage.CreateAsync(NewJob("a-2", Now, queue: "a"), CancellationToken.None);
+        await storage.CreateAsync(NewJob("a-3", Now.AddHours(1), state: JobState.Scheduled, queue: "a"), CancellationToken.None);
+        await storage.CreateAsync(NewJob("b-1", Now, queue: "b"), CancellationToken.None);
+        await storage.AcquireAsync(Request("worker", queue: "b"), CancellationToken.None);
+
+        IReadOnlyList<JobCount> counts = await storage.CountJobsAsync(CancellationToken.None);
+
+        JobCount[] expected = new[]
+        {
+            new JobCount("a", JobState.Scheduled, 1),
+            new JobCount("a", JobState.Enqueued, 2),
+            new JobCount("b", JobState.Processing, 1),
+        };
+        Assert.Equal(expected, counts);
+        Assert.Empty(await (await CreateStorageAsync()).CountJobsAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ListJobs_ReturnsTheNewestFirst_OnePageAtATime()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        for (int i = 0; i < 5; i++)
+        {
+            await storage.CreateAsync(NewJob("job-" + i, Now) with { CreatedAt = Now.AddMinutes(i) }, CancellationToken.None);
+        }
+
+        // Same creation time: the larger id comes first.
+        await storage.CreateAsync(NewJob("job-4b", Now) with { CreatedAt = Now.AddMinutes(4) }, CancellationToken.None);
+
+        IReadOnlyList<JobRecord> first = await storage.ListJobsAsync(new JobQuery { Limit = 3 }, CancellationToken.None);
+        IReadOnlyList<JobRecord> second = await storage.ListJobsAsync(new JobQuery { Offset = 3, Limit = 3 }, CancellationToken.None);
+        IReadOnlyList<JobRecord> beyond = await storage.ListJobsAsync(new JobQuery { Offset = 6, Limit = 3 }, CancellationToken.None);
+
+        Assert.Equal(new[] { "job-4b", "job-4", "job-3" }, first.Select(job => job.Id));
+        Assert.Equal(new[] { "job-2", "job-1", "job-0" }, second.Select(job => job.Id));
+        Assert.Empty(beyond);
+    }
+
+    [Fact]
+    public async Task ListJobs_FiltersByStateQueueAndParent()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(NewJob("enqueued-a", Now, queue: "a"), CancellationToken.None);
+        await storage.CreateAsync(NewJob("scheduled-a", Now.AddHours(1), state: JobState.Scheduled, queue: "a"), CancellationToken.None);
+        await storage.CreateAsync(NewJob("enqueued-b", Now, queue: "b"), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("child", "enqueued-b", ContinueWhen.Succeeded), CancellationToken.None);
+
+        IReadOnlyList<JobRecord> enqueued = await storage.ListJobsAsync(new JobQuery { State = JobState.Enqueued }, CancellationToken.None);
+        IReadOnlyList<JobRecord> queueA = await storage.ListJobsAsync(new JobQuery { Queue = "a" }, CancellationToken.None);
+        IReadOnlyList<JobRecord> enqueuedInA = await storage.ListJobsAsync(new JobQuery { State = JobState.Enqueued, Queue = "a" }, CancellationToken.None);
+        IReadOnlyList<JobRecord> children = await storage.ListJobsAsync(new JobQuery { ParentJobId = "enqueued-b" }, CancellationToken.None);
+
+        Assert.Equal(new[] { "enqueued-a", "enqueued-b" }, enqueued.Select(job => job.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "enqueued-a", "scheduled-a" }, queueA.Select(job => job.Id).Order(StringComparer.Ordinal));
+        Assert.Equal("enqueued-a", Assert.Single(enqueuedInA).Id);
+        Assert.Equal("child", Assert.Single(children).Id);
+    }
+
+    [Theory]
+    [InlineData(-1, 10)]
+    [InlineData(0, 0)]
+    [InlineData(0, JobQuery.MaxLimit + 1)]
+    public async Task ListJobs_WithAnOutOfRangePage_Throws(int offset, int limit)
+    {
+        IJobStorage storage = await CreateStorageAsync();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.ListJobsAsync(new JobQuery { Offset = offset, Limit = limit }, CancellationToken.None));
+    }
+
     /// <summary>A job in a queue of its own, named after it, so <see cref="FinishAsync"/> takes exactly this job.</summary>
     protected static JobRecord OwnQueueJob(string id)
     {

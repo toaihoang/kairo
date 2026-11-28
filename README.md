@@ -2,7 +2,7 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), and traces, metrics and health checks (phase 6).
+> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), and a read-only dashboard (phase 7).
 
 ## Quick start
 ```csharp
@@ -179,6 +179,33 @@ app.MapHealthChecks("/health");
 - **Degraded:** the latest heartbeat failed, but one succeeded within `ServerTimeout`.
 - **Unhealthy:** no heartbeat for longer than `ServerTimeout`, so the other servers already treat this one as dead.
 - **No server in this process** (an app that only creates jobs): the check asks the storage directly.
+
+## Dashboard
+`Kairo.Dashboard` adds a read-only web dashboard to an ASP.NET Core app:
+
+```csharp
+app.MapKairoDashboard("/kairo");
+```
+
+- **Overview:** job counts per state and queue (every count links to its jobs), the servers with their heartbeats and leader, and the recurring jobs.
+- **Jobs:** the jobs of a state and queue, newest first, page by page.
+- **Job:** every field, the last error with its stack trace, the full history, the parent job and the continuations.
+
+It is safe by default:
+
+- **Local requests only.** Requests from other machines get 403 until you protect the dashboard and open it up:
+
+  ```csharp
+  app.MapKairoDashboard("/kairo", options => options.LocalRequestsOnly = false)
+     .RequireAuthorization("Admins");
+  ```
+
+  Behind a reverse proxy on the same machine, every request looks local: use the forwarded headers middleware, or authorization.
+- **Payloads are hidden** unless `ShowPayloads` is on, because they often hold personal data.
+- **No scripts.** The pages are server-rendered HTML. Every value from storage is HTML-encoded, and a Content Security Policy blocks scripts and framing.
+- **Native AOT:** the endpoints are plain request delegates, so the dashboard works in AOT apps. CI checks this with the AOT sample.
+
+Options: `LocalRequestsOnly`, `ShowPayloads`, `PageSize` (50, at most 200), `RefreshInterval` (the overview reloads every 10 seconds; `TimeSpan.Zero` turns it off) and `Title`.
 
 ## Writing a storage provider
 Implement `IJobStorage` (jobs, continuations, recurring jobs, locks and the server registry; `ContinuationRules` holds the shared continuation logic), then run the shared conformance tests from `Kairo.Storage.Testing` against it:

@@ -5,6 +5,7 @@
   <Folder Name="/src/">
     <Project Path="src/Kairo.Abstractions/Kairo.Abstractions.csproj" />
     <Project Path="src/Kairo.Core/Kairo.Core.csproj" />
+    <Project Path="src/Kairo.Dashboard/Kairo.Dashboard.csproj" />
     <Project Path="src/Kairo.SourceGenerator/Kairo.SourceGenerator.csproj" />
     <Project Path="src/Kairo.Storage.InMemory/Kairo.Storage.InMemory.csproj" />
     <Project Path="src/Kairo.Storage.PostgreSql/Kairo.Storage.PostgreSql.csproj" />
@@ -13,6 +14,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Kairo.Core.Tests/Kairo.Core.Tests.csproj" />
+    <Project Path="tests/Kairo.Dashboard.Tests/Kairo.Dashboard.Tests.csproj" />
     <Project Path="tests/Kairo.SourceGenerator.Tests/Kairo.SourceGenerator.Tests.csproj" />
     <Project Path="tests/Kairo.Storage.PostgreSql.Tests/Kairo.Storage.PostgreSql.Tests.csproj" />
   </Folder>

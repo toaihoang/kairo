@@ -406,6 +406,60 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         return new DeadServerCleanup(serverIds, releasedJobCount);
     }
 
+    public async Task<string?> GetLockOwnerAsync(string name, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.GetLockOwner, connection);
+        PostgreSqlParameters.AddText(command, "name", name);
+        PostgreSqlParameters.AddTime(command, "now", now);
+
+        object? owner = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return (string?)owner;
+    }
+
+    public async Task<IReadOnlyList<JobCount>> CountJobsAsync(CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.CountJobs, connection);
+
+        List<JobCount> counts = new List<JobCount>();
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            counts.Add(new JobCount(reader.GetString(0), (JobState)reader.GetInt16(1), reader.GetInt64(2)));
+        }
+
+        return counts;
+    }
+
+    public async Task<IReadOnlyList<JobRecord>> ListJobsAsync(JobQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        query.Validate();
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.ListJobs, connection);
+        PostgreSqlParameters.AddNullableSmallInt(command, "state", (int?)query.State);
+        PostgreSqlParameters.AddText(command, "queue", query.Queue);
+        PostgreSqlParameters.AddText(command, "parent_job_id", query.ParentJobId);
+        PostgreSqlParameters.AddInteger(command, "offset", query.Offset);
+        PostgreSqlParameters.AddInteger(command, "limit", query.Limit);
+
+        List<JobRecord> jobs = new List<JobRecord>();
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            jobs.Add(PostgreSqlRecordReader.ReadJob(reader));
+        }
+
+        return jobs;
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -584,8 +638,8 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
             return await CreateJobAsync(connection, transaction, job, reason: null, cancellationToken).ConfigureAwait(false);
         }
 
-        (JobRecord resolved, string reason) = ContinuationRules.Resolve(job, state, job.CreatedAt);
-        return await CreateJobAsync(connection, transaction, resolved, reason, cancellationToken).ConfigureAwait(false);
+        ResolvedContinuation resolved = ContinuationRules.Resolve(job, state, job.CreatedAt);
+        return await CreateJobAsync(connection, transaction, resolved.Job, resolved.Reason, cancellationToken).ConfigureAwait(false);
     }
 
     private static void ValidateTransition(JobTransition transition)

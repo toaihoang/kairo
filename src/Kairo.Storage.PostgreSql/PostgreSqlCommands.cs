@@ -31,6 +31,22 @@ internal sealed class PostgreSqlCommands
     public PostgreSqlCommands(string schema)
     {
         Schema = schema;
+
+        GetLockOwner = $"select owner from {schema}.locks where name = @name and expires_at > @now";
+
+        CountJobs = $"select queue, state, count(*) from {schema}.jobs group by queue, state order by queue, state";
+
+        // A null filter matches every job; the parameters are typed, so "is null" works for them.
+        ListJobs = $"""
+            select {JobColumns}
+            from {schema}.jobs
+            where (@state is null or state = @state)
+              and (@queue is null or queue = @queue)
+              and (@parent_job_id is null or parent_job_id = @parent_job_id)
+            order by created_at desc, id desc
+            offset @offset
+            limit @limit
+            """;
         NotificationChannel = "kairo_" + schema;
 
         // Inserts the job and its first history entry in one statement.
@@ -291,4 +307,10 @@ internal sealed class PostgreSqlCommands
     public string RemoveServer { get; }
 
     public string RemoveDeadServers { get; }
+
+    public string GetLockOwner { get; }
+
+    public string CountJobs { get; }
+
+    public string ListJobs { get; }
 }

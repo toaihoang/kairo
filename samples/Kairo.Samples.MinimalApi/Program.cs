@@ -31,7 +31,10 @@ WebApplication app = builder.Build();
 
 app.MapHealthChecks("/health");
 
-app.MapGet("/", () => "Kairo sample. POST /welcome?email=a@b.c, POST /welcome/later?email=a@b.c, GET /jobs/{id}, GET /health.");
+// Read-only, and only for requests from this machine until protected and opened up.
+app.MapKairoDashboard("/kairo");
+
+app.MapGet("/", () => "Kairo sample. POST /welcome?email=a@b.c, POST /welcome/later?email=a@b.c, GET /jobs/{id}, GET /health, dashboard at /kairo.");
 
 app.MapPost("/welcome", async (string email, IJobClient jobs, CancellationToken cancellationToken) =>
 {

@@ -89,7 +89,7 @@ public static class ContinuationRules
     /// <paramref name="now"/> when it should run, otherwise cancelled at <paramref name="now"/>.
     /// Returns the changed job and the history reason.
     /// </summary>
-    public static (JobRecord Job, string Reason) Resolve(JobRecord continuation, JobState parentState, DateTimeOffset now)
+    public static ResolvedContinuation Resolve(JobRecord continuation, JobState parentState, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(continuation);
         string parentJobId = continuation.ParentJobId!;
@@ -97,10 +97,15 @@ public static class ContinuationRules
         if (ShouldRun(continuation.ContinueWhen, parentState))
         {
             JobRecord released = continuation with { State = JobState.Enqueued, DueAt = now };
-            return (released, ReleasedReason(parentJobId, parentState));
+            return new ResolvedContinuation(released, ReleasedReason(parentJobId, parentState));
         }
 
         JobRecord cancelled = continuation with { State = JobState.Cancelled, CompletedAt = now };
-        return (cancelled, CancelledReason(parentJobId, parentState));
+        return new ResolvedContinuation(cancelled, CancelledReason(parentJobId, parentState));
     }
 }
+
+/// <summary>The result of <see cref="ContinuationRules.Resolve"/>.</summary>
+/// <param name="Job">The continuation, enqueued or cancelled.</param>
+/// <param name="Reason">The history reason to store with the change.</param>
+public sealed record ResolvedContinuation(JobRecord Job, string Reason);

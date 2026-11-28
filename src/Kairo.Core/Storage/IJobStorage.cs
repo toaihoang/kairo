@@ -101,4 +101,16 @@ public interface IJobStorage
     /// jobs at once instead of waiting for the leases to expire.
     /// </summary>
     Task<DeadServerCleanup> RemoveDeadServersAsync(DateTimeOffset heartbeatBefore, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Returns the owner of the lock <paramref name="name"/>, or null when it is free or expired at <paramref name="now"/>.</summary>
+    Task<string?> GetLockOwnerAsync(string name, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Counts the jobs per queue and state: one entry for every queue and state that has jobs,
+    /// ordered by queue, then by state.
+    /// </summary>
+    Task<IReadOnlyList<JobCount>> CountJobsAsync(CancellationToken cancellationToken);
+
+    /// <summary>Returns one page of the jobs that match <paramref name="query"/>, newest first.</summary>
+    Task<IReadOnlyList<JobRecord>> ListJobsAsync(JobQuery query, CancellationToken cancellationToken);
 }

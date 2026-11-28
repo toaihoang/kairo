@@ -50,7 +50,7 @@ internal sealed class ServerCoordinator : IDisposable
         _timeProvider = timeProvider;
         _logger = logger;
         _startedAt = timeProvider.GetUtcNow();
-        LeaderLockName = "leader:" + server.ApplicationName;
+        LeaderLockName = KairoLocks.Leader(server.ApplicationName);
 
         telemetry.Meter.CreateObservableGauge(
             "kairo.server.leader",

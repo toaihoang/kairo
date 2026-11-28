@@ -1,0 +1,368 @@
+using System.Net;
+using Kairo.Storage;
+using Kairo.Storage.InMemory;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Kairo.Dashboard.Tests;
+
+/// <summary>
+/// The dashboard served by a test server. A real Kairo server runs, so it is listed with its
+/// leadership, but it only works on "server-queue"; the jobs that the tests store elsewhere stay as they are.
+/// </summary>
+public sealed class DashboardTests : IAsyncDisposable
+{
+    private static readonly DateTimeOffset s_now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+    private readonly InMemoryJobStorage _storage = new InMemoryJobStorage();
+    private WebApplication? _app;
+
+    [Fact]
+    public async Task Overview_ShowsCountsQueuesServersAndRecurringJobs()
+    {
+        await SeedAsync();
+        await StartAsync();
+
+        Page page = await GetAsync("/kairo/");
+
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("<title>Overview - Kairo</title>", page.Body, StringComparison.Ordinal);
+        Assert.Contains("Dead-lettered", page.Body, StringComparison.Ordinal);
+        Assert.Contains("emails", page.Body, StringComparison.Ordinal);
+        Assert.Contains("reports", page.Body, StringComparison.Ordinal);
+        Assert.Contains("dashboard-test-server", page.Body, StringComparison.Ordinal);
+        Assert.Contains("<td>Leader</td>", page.Body, StringComparison.Ordinal);
+        Assert.Contains("nightly-report", page.Body, StringComparison.Ordinal);
+        Assert.Contains("0 2 * * *", page.Body, StringComparison.Ordinal);
+        Assert.Contains("<meta http-equiv=\"refresh\" content=\"10\">", page.Body, StringComparison.Ordinal);
+
+        // A count links to the job list of its queue and state.
+        Assert.Contains("href=\"/kairo/jobs?state=DeadLettered&amp;queue=emails\"", page.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Overview_IsServed_WithAndWithoutATrailingSlash()
+    {
+        await StartAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync("/kairo")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync("/kairo/")).Status);
+    }
+
+    [Fact]
+    public async Task Jobs_FiltersByStateAndQueue()
+    {
+        await SeedAsync();
+        await StartAsync();
+
+        Page deadLettered = await GetAsync("/kairo/jobs?state=DeadLettered");
+        Assert.Contains("failed-email", deadLettered.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("sent-email", deadLettered.Body, StringComparison.Ordinal);
+        Assert.Contains("SMTP timeout", deadLettered.Body, StringComparison.Ordinal);
+
+        Page reports = await GetAsync("/kairo/jobs?queue=reports");
+        Assert.Contains("monthly-report", reports.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("failed-email", reports.Body, StringComparison.Ordinal);
+
+        // State names are not case-sensitive.
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync("/kairo/jobs?state=succeeded")).Status);
+    }
+
+    [Theory]
+    [InlineData("/kairo/jobs?state=Exploded")]
+    [InlineData("/kairo/jobs?state=42")]
+    [InlineData("/kairo/jobs?page=0")]
+    [InlineData("/kairo/jobs?page=abc")]
+    [InlineData("/kairo/jobs?page=99999999999")]
+    public async Task Jobs_WithABadQuery_IsABadRequest(string url)
+    {
+        await StartAsync();
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync(url)).Status);
+    }
+
+    [Fact]
+    public async Task Jobs_ArePaged_NewestFirst()
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            await _storage.CreateAsync(NewJob("paged-" + i, "paged") with { CreatedAt = s_now.AddMinutes(i) }, CancellationToken.None);
+        }
+
+        await StartAsync(options => options.PageSize = 2);
+
+        Page first = await GetAsync("/kairo/jobs?queue=paged");
+        Assert.Contains("paged-4", first.Body, StringComparison.Ordinal);
+        Assert.Contains("paged-3", first.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("paged-2", first.Body, StringComparison.Ordinal);
+        Assert.Contains(">Older</a>", first.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Newer</a>", first.Body, StringComparison.Ordinal);
+
+        Page last = await GetAsync("/kairo/jobs?queue=paged&page=3");
+        Assert.Contains("paged-0", last.Body, StringComparison.Ordinal);
+        Assert.Contains(">Newer</a>", last.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Older</a>", last.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Job_ShowsItsFieldsErrorHistoryAndContinuations()
+    {
+        await SeedAsync();
+        await StartAsync();
+
+        Page failed = await GetAsync("/kairo/jobs/failed-email");
+        Assert.Equal(HttpStatusCode.OK, failed.Status);
+        Assert.Contains("System.TimeoutException", failed.Body, StringComparison.Ordinal);
+        Assert.Contains("at Mailer.SendAsync()", failed.Body, StringComparison.Ordinal);
+        Assert.Contains("Attempt 1 of 1 failed.", failed.Body, StringComparison.Ordinal);
+        Assert.Contains("href=\"/kairo/jobs/alert-on-failure\"", failed.Body, StringComparison.Ordinal);
+
+        Page continuation = await GetAsync("/kairo/jobs/alert-on-failure");
+        Assert.Contains("href=\"/kairo/jobs/failed-email\"", continuation.Body, StringComparison.Ordinal);
+        Assert.Contains("when it is dead-lettered", continuation.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Job_ThatDoesNotExist_IsNotFound()
+    {
+        await StartAsync();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await GetAsync("/kairo/jobs/missing")).Status);
+    }
+
+    [Fact]
+    public async Task Payloads_AreHidden_UnlessShowPayloadsIsOn()
+    {
+        await _storage.CreateAsync(NewJob("with-payload", "emails") with { Payload = "{\"email\":\"a@b.c\"}" }, CancellationToken.None);
+
+        await StartAsync();
+        Page hidden = await GetAsync("/kairo/jobs/with-payload");
+        Assert.DoesNotContain("a@b.c", hidden.Body, StringComparison.Ordinal);
+        Assert.Contains("Hidden", hidden.Body, StringComparison.Ordinal);
+        await StopAsync();
+
+        await StartAsync(options => options.ShowPayloads = true);
+        Page shown = await GetAsync("/kairo/jobs/with-payload");
+        Assert.Contains("a@b.c", shown.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ValuesFromStorage_AreHtmlEncoded()
+    {
+        JobRecord hostile = NewJob("hostile", "<b>queue</b>") with { Payload = "<script>alert(1)</script>" };
+        await _storage.CreateAsync(hostile, CancellationToken.None);
+        await FailAsync("hostile", "<b>queue</b>", "<img src=x onerror=alert(1)>");
+
+        await StartAsync(options => options.ShowPayloads = true);
+        Page job = await GetAsync("/kairo/jobs/hostile");
+        Page overview = await GetAsync("/kairo/");
+
+        foreach (string body in new[] { job.Body, overview.Body })
+        {
+            Assert.DoesNotContain("<script>", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("<img", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("<b>queue</b>", body, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("&lt;script&gt;", job.Body, StringComparison.Ordinal);
+        Assert.Contains("&lt;b&gt;queue&lt;/b&gt;", overview.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RemoteRequests_AreForbidden_UnlessLocalRequestsOnlyIsOff()
+    {
+        await StartAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync("/kairo/", IPAddress.Parse("203.0.113.5"))).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync("/kairo/jobs/missing", remote: null)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync("/kairo/", IPAddress.IPv6Loopback)).Status);
+        await StopAsync();
+
+        await StartAsync(options => options.LocalRequestsOnly = false);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync("/kairo/", IPAddress.Parse("203.0.113.5"))).Status);
+    }
+
+    [Fact]
+    public async Task EveryResponse_HasSecurityHeaders()
+    {
+        await StartAsync();
+
+        foreach (Page page in new[] { await GetAsync("/kairo/"), await GetAsync("/kairo/jobs/missing"), await GetAsync("/kairo/", IPAddress.Parse("203.0.113.5")) })
+        {
+            Assert.Contains("default-src 'none'", page.Headers.ContentSecurityPolicy.ToString(), StringComparison.Ordinal);
+            Assert.Equal("nosniff", page.Headers.XContentTypeOptions.ToString());
+            Assert.Equal("no-store", page.Headers.CacheControl.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task Links_StartWithThePathBaseAndThePrefix()
+    {
+        await SeedAsync();
+        await StartAsync(pathBase: "/admin", routePrefix: "/jobs-dashboard");
+
+        Page page = await GetAsync("/admin/jobs-dashboard/");
+
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("href=\"/admin/jobs-dashboard/jobs?state=DeadLettered\"", page.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MapKairoDashboard_ChecksItsArguments()
+    {
+        WebApplicationBuilder withoutKairo = WebApplication.CreateSlimBuilder();
+        withoutKairo.WebHost.UseTestServer();
+        using WebApplication bare = withoutKairo.Build();
+        Assert.Throws<InvalidOperationException>(() => bare.MapKairoDashboard());
+
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddKairo(kairo => kairo.UseInMemoryStorage());
+        using WebApplication app = builder.Build();
+        Assert.Throws<ArgumentException>(() => app.MapKairoDashboard("kairo"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => app.MapKairoDashboard("/kairo", options => options.PageSize = KairoDashboardOptions.MaxPageSize + 1));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync();
+    }
+
+    /// <summary>Jobs in several queues and states, a continuation and a recurring job.</summary>
+    private async Task SeedAsync()
+    {
+        await _storage.CreateAsync(NewJob("sent-email", "emails"), CancellationToken.None);
+        await SucceedAsync("sent-email", "emails");
+
+        await _storage.CreateAsync(NewJob("failed-email", "emails"), CancellationToken.None);
+        JobRecord alert = NewJob("alert-on-failure", "emails") with { State = JobState.Awaiting, ParentJobId = "failed-email", ContinueWhen = ContinueWhen.DeadLettered };
+        await _storage.CreateAsync(alert, CancellationToken.None);
+        await FailAsync("failed-email", "emails", "SMTP timeout");
+
+        await _storage.CreateAsync(NewJob("monthly-report", "reports") with { State = JobState.Scheduled, DueAt = s_now.AddDays(1) }, CancellationToken.None);
+
+        RecurringJobRecord recurring = new RecurringJobRecord
+        {
+            Name = "nightly-report",
+            JobName = "report",
+            Cron = "0 2 * * *",
+            NextRunAt = s_now.AddHours(14),
+            UpdatedAt = s_now,
+        };
+        await _storage.SaveRecurringAsync(recurring, CancellationToken.None);
+    }
+
+    private async Task SucceedAsync(string jobId, string queue)
+    {
+        await _storage.AcquireAsync(new AcquireRequest(new[] { queue }, 1, "seeder", s_now, TimeSpan.FromMinutes(1)), CancellationToken.None);
+        await _storage.TransitionAsync(new JobTransition { JobId = jobId, Owner = "seeder", NewState = JobState.Succeeded, Now = s_now }, CancellationToken.None);
+    }
+
+    private async Task FailAsync(string jobId, string queue, string message)
+    {
+        await _storage.AcquireAsync(new AcquireRequest(new[] { queue }, 1, "seeder", s_now, TimeSpan.FromMinutes(1)), CancellationToken.None);
+        JobTransition failure = new JobTransition
+        {
+            JobId = jobId,
+            Owner = "seeder",
+            NewState = JobState.DeadLettered,
+            Now = s_now,
+            Error = new JobError("System.TimeoutException", message, "at Mailer.SendAsync()"),
+            Reason = "Attempt 1 of 1 failed.",
+        };
+        Assert.True(await _storage.TransitionAsync(failure, CancellationToken.None));
+    }
+
+    private static JobRecord NewJob(string id, string queue)
+    {
+        return new JobRecord
+        {
+            Id = id,
+            Name = "send-email",
+            Queue = queue,
+            State = JobState.Enqueued,
+            CreatedAt = s_now,
+            DueAt = s_now,
+            MaxAttempts = 1,
+        };
+    }
+
+    private async Task StartAsync(Action<KairoDashboardOptions>? configure = null, string? pathBase = null, string routePrefix = "/kairo")
+    {
+        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Services.AddKairo(kairo => kairo
+            .UseStorage(serviceProvider => _storage)
+            .Configure(options =>
+            {
+                options.ServerName = "dashboard-test-server";
+                options.ApplicationName = "dashboard-tests";
+                options.Queues = new Dictionary<string, QueueOptions>(StringComparer.Ordinal) { ["server-queue"] = new QueueOptions() };
+            }));
+
+        WebApplication app = builder.Build();
+        if (pathBase is not null)
+        {
+            app.UsePathBase(pathBase);
+            app.UseRouting();
+        }
+
+        app.MapKairoDashboard(routePrefix, configure);
+        await app.StartAsync();
+        _app = app;
+
+        // Wait until the server has registered and taken the leadership.
+        using CancellationTokenSource deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (await _storage.GetLockOwnerAsync(KairoLocks.Leader("dashboard-tests"), DateTimeOffset.UtcNow, CancellationToken.None) is null)
+        {
+            await Task.Delay(10, deadline.Token);
+        }
+    }
+
+    private async Task StopAsync()
+    {
+        if (_app is null)
+        {
+            return;
+        }
+
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        _app = null;
+    }
+
+    private Task<Page> GetAsync(string url)
+    {
+        return GetAsync(url, IPAddress.Loopback);
+    }
+
+    private async Task<Page> GetAsync(string url, IPAddress? remote)
+    {
+        TestServer server = _app!.GetTestServer();
+        string path = url;
+        string query = string.Empty;
+        int questionMark = url.IndexOf('?', StringComparison.Ordinal);
+        if (questionMark >= 0)
+        {
+            path = url.Substring(0, questionMark);
+            query = url.Substring(questionMark);
+        }
+
+        HttpContext context = await server.SendAsync(request =>
+        {
+            request.Request.Method = HttpMethods.Get;
+            request.Request.Path = path;
+            request.Request.QueryString = new QueryString(query);
+            request.Connection.RemoteIpAddress = remote;
+        });
+
+        using StreamReader reader = new StreamReader(context.Response.Body);
+        string body = await reader.ReadToEndAsync();
+        return new Page((HttpStatusCode)context.Response.StatusCode, body, context.Response.Headers);
+    }
+
+    private sealed record Page(HttpStatusCode Status, string Body, IHeaderDictionary Headers);
+}

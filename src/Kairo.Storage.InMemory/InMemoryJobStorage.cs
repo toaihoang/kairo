@@ -328,6 +328,106 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    public Task<string?> GetLockOwnerAsync(string name, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (_locks.TryGetValue(name, out HeldLock? held) && held.ExpiresAt > now)
+            {
+                return Task.FromResult<string?>(held.Owner);
+            }
+
+            return Task.FromResult<string?>(null);
+        }
+    }
+
+    public Task<IReadOnlyList<JobCount>> CountJobsAsync(CancellationToken cancellationToken)
+    {
+        Dictionary<(string Queue, JobState State), long> counts = new Dictionary<(string Queue, JobState State), long>();
+        lock (_lock)
+        {
+            foreach (JobRecord job in _jobs.Values)
+            {
+                (string Queue, JobState State) key = (job.Queue, job.State);
+                counts.TryGetValue(key, out long count);
+                counts[key] = count + 1;
+            }
+        }
+
+        List<JobCount> result = new List<JobCount>();
+        foreach (KeyValuePair<(string Queue, JobState State), long> entry in counts)
+        {
+            result.Add(new JobCount(entry.Key.Queue, entry.Key.State, entry.Value));
+        }
+
+        result.Sort(CompareCounts);
+        return Task.FromResult<IReadOnlyList<JobCount>>(result);
+    }
+
+    public Task<IReadOnlyList<JobRecord>> ListJobsAsync(JobQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        query.Validate();
+
+        List<JobRecord> matching = new List<JobRecord>();
+        lock (_lock)
+        {
+            foreach (JobRecord job in _jobs.Values)
+            {
+                if (Matches(job, query))
+                {
+                    matching.Add(job);
+                }
+            }
+        }
+
+        matching.Sort(CompareNewestFirst);
+        List<JobRecord> page = matching.Skip(query.Offset).Take(query.Limit).ToList();
+        return Task.FromResult<IReadOnlyList<JobRecord>>(page);
+    }
+
+    private static bool Matches(JobRecord job, JobQuery query)
+    {
+        if (query.State.HasValue && job.State != query.State.Value)
+        {
+            return false;
+        }
+
+        if (query.Queue is not null && !string.Equals(job.Queue, query.Queue, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (query.ParentJobId is not null && !string.Equals(job.ParentJobId, query.ParentJobId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static int CompareNewestFirst(JobRecord first, JobRecord second)
+    {
+        int byCreatedAt = second.CreatedAt.CompareTo(first.CreatedAt);
+        if (byCreatedAt != 0)
+        {
+            return byCreatedAt;
+        }
+
+        return string.CompareOrdinal(second.Id, first.Id);
+    }
+
+    private static int CompareCounts(JobCount first, JobCount second)
+    {
+        int byQueue = string.CompareOrdinal(first.Queue, second.Queue);
+        if (byQueue != 0)
+        {
+            return byQueue;
+        }
+
+        return first.State.CompareTo(second.State);
+    }
+
     /// <summary>Ends, at <paramref name="now"/>, the unexpired leases that the given owners hold.</summary>
     private int ReleaseLeasesWhileLocked(HashSet<string> owners, DateTimeOffset now)
     {
@@ -441,7 +541,9 @@ public sealed class InMemoryJobStorage : IJobStorage
 
             if (parent.State.IsTerminal())
             {
-                (job, reason) = ContinuationRules.Resolve(job, parent.State, job.CreatedAt);
+                ResolvedContinuation resolved = ContinuationRules.Resolve(job, parent.State, job.CreatedAt);
+                job = resolved.Job;
+                reason = resolved.Reason;
             }
         }
 
@@ -482,30 +584,30 @@ public sealed class InMemoryJobStorage : IJobStorage
     /// </summary>
     private void ResolveContinuationsWhileLocked(string parentJobId, JobState parentState, DateTimeOffset now)
     {
-        Queue<(string JobId, JobState State)> finishedParents = new Queue<(string JobId, JobState State)>();
-        finishedParents.Enqueue((parentJobId, parentState));
+        Queue<FinishedJob> finishedParents = new Queue<FinishedJob>();
+        finishedParents.Enqueue(new FinishedJob(parentJobId, parentState));
 
         while (finishedParents.Count > 0)
         {
-            (string finishedJobId, JobState finishedState) = finishedParents.Dequeue();
-            if (!_awaitingJobIdsByParent.Remove(finishedJobId, out List<string>? children))
+            FinishedJob finished = finishedParents.Dequeue();
+            if (!_awaitingJobIdsByParent.Remove(finished.JobId, out List<string>? children))
             {
                 continue;
             }
 
             foreach (string childId in children)
             {
-                (JobRecord resolved, string reason) = ContinuationRules.Resolve(_jobs[childId], finishedState, now);
-                _jobs[childId] = resolved;
-                AddHistoryWhileLocked(childId, new JobHistoryEntry(now, resolved.State, Reason: reason));
+                ResolvedContinuation resolved = ContinuationRules.Resolve(_jobs[childId], finished.State, now);
+                _jobs[childId] = resolved.Job;
+                AddHistoryWhileLocked(childId, new JobHistoryEntry(now, resolved.Job.State, Reason: resolved.Reason));
 
-                if (resolved.State == JobState.Enqueued)
+                if (resolved.Job.State == JobState.Enqueued)
                 {
-                    AddWaitingJobWhileLocked(resolved);
+                    AddWaitingJobWhileLocked(resolved.Job);
                 }
                 else
                 {
-                    finishedParents.Enqueue((childId, resolved.State));
+                    finishedParents.Enqueue(new FinishedJob(childId, resolved.Job.State));
                 }
             }
         }
@@ -650,4 +752,7 @@ public sealed class InMemoryJobStorage : IJobStorage
 
     /// <summary>A lock taken with <see cref="TryAcquireLockAsync"/>.</summary>
     private sealed record HeldLock(string Owner, DateTimeOffset ExpiresAt);
+
+    /// <summary>A job that just finished, whose continuations are still to be resolved.</summary>
+    private sealed record FinishedJob(string JobId, JobState State);
 }
