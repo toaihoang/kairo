@@ -208,9 +208,9 @@ dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 dotnet_naming_style.type_parameter_style.required_prefix = T
 dotnet_naming_style.type_parameter_style.capitalization = pascal_case
 
-#### Test projects ####
+#### Test projects, and the shared storage conformance tests ####
 
-[tests/**.cs]
+[{tests/**.cs,src/Kairo.Storage.Testing/**.cs}]
 # CA1707: test names may use underscores (Method_State_Result)
 dotnet_diagnostic.CA1707.severity = none
 

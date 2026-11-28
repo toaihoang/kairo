@@ -7,10 +7,13 @@
     <Project Path="src/Kairo.Core/Kairo.Core.csproj" />
     <Project Path="src/Kairo.SourceGenerator/Kairo.SourceGenerator.csproj" />
     <Project Path="src/Kairo.Storage.InMemory/Kairo.Storage.InMemory.csproj" />
+    <Project Path="src/Kairo.Storage.PostgreSql/Kairo.Storage.PostgreSql.csproj" />
+    <Project Path="src/Kairo.Storage.Testing/Kairo.Storage.Testing.csproj" />
     <Project Path="src/Kairo.Testing/Kairo.Testing.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Kairo.Core.Tests/Kairo.Core.Tests.csproj" />
     <Project Path="tests/Kairo.SourceGenerator.Tests/Kairo.SourceGenerator.Tests.csproj" />
+    <Project Path="tests/Kairo.Storage.PostgreSql.Tests/Kairo.Storage.PostgreSql.Tests.csproj" />
   </Folder>
 </Solution>

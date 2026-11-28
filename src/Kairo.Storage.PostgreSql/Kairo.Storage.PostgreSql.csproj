@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>PostgreSQL storage for Kairo: SKIP LOCKED job fetching, LISTEN/NOTIFY wake-ups, transactional enqueue and versioned migrations.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kairo.Core\Kairo.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Fixed resource names, so the migrator can find the scripts by prefix. -->
+    <EmbeddedResource Include="Migrations\*.sql" LogicalName="Kairo.Storage.PostgreSql.Migrations.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kairo.Storage.PostgreSql.Tests" />
+  </ItemGroup>
+
+</Project>

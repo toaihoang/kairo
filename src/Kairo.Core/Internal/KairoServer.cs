@@ -20,6 +20,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
     private readonly JobSignal _signal;
     private readonly LeaseRenewer _leaseRenewer;
     private readonly RecurringJobScheduler _scheduler;
+    private readonly IEnumerable<IJobNotificationListener> _notificationListeners;
     private readonly TimeProvider _timeProvider;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<KairoServer> _logger;
@@ -38,6 +39,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
         JobSignal signal,
         LeaseRenewer leaseRenewer,
         RecurringJobScheduler scheduler,
+        IEnumerable<IJobNotificationListener> notificationListeners,
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory)
     {
@@ -48,6 +50,7 @@ internal sealed class KairoServer : IHostedService, IDisposable
         _signal = signal;
         _leaseRenewer = leaseRenewer;
         _scheduler = scheduler;
+        _notificationListeners = notificationListeners;
         _timeProvider = timeProvider;
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<KairoServer>();
@@ -74,6 +77,12 @@ internal sealed class KairoServer : IHostedService, IDisposable
 
         _backgroundTasks.Add(Task.Run(() => _leaseRenewer.RunAsync(_stopBackground.Token), CancellationToken.None));
         _backgroundTasks.Add(Task.Run(() => _scheduler.RunAsync(_stopFetching.Token), CancellationToken.None));
+
+        // Storage notifications (for example from other processes) wake the workers like local enqueues do.
+        foreach (IJobNotificationListener listener in _notificationListeners)
+        {
+            _backgroundTasks.Add(Task.Run(() => RunListenerAsync(listener), CancellationToken.None));
+        }
 
         string queueNames = string.Join(", ", _server.Options.Queues.Keys);
         Log.ServerStarted(_logger, _server.Options.ServerName, queueNames);
@@ -103,6 +112,25 @@ internal sealed class KairoServer : IHostedService, IDisposable
         _stopFetching.Dispose();
         _shutdown.Dispose();
         _stopBackground.Dispose();
+    }
+
+    /// <summary>Runs a listener until fetching stops. A failing listener only costs the wake-ups; polling still works.</summary>
+    private async Task RunListenerAsync(IJobNotificationListener listener)
+    {
+        try
+        {
+            await listener.ListenAsync(_signal.Notify, _stopFetching.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_stopFetching.IsCancellationRequested)
+        {
+            // Normal shutdown.
+        }
+#pragma warning disable CA1031 // Workers keep polling, so the server keeps running without notifications.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            Log.NotificationListenerFailed(_logger, ex, listener.GetType().Name);
+        }
     }
 
     /// <summary>Returns false when jobs are still running after ShutdownTimeout, or the host stopped waiting.</summary>

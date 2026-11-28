@@ -2,7 +2,7 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **early development**. Done: the core engine with in-memory storage (phase 1), and the source generator with Native AOT support (phase 2). Durable storage providers come next.
+> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), and PostgreSQL storage (phase 3). Multi-server coordination comes next.
 
 ## Quick start
 ```csharp
@@ -76,6 +76,46 @@ Kairo's libraries are trim- and AOT-compatible. For an AOT app:
 
 CI publishes the sample with Native AOT, fails on any trim or AOT warning, and runs the native binary.
 
+## PostgreSQL storage
+```csharp
+services.AddKairo(kairo => kairo
+    .UsePostgreSqlStorage(connectionString, options => options.Schema = "kairo")
+    .AddKairoJobs());
+```
+
+- **Tables are created on first use** in the `kairo` schema, from versioned scripts embedded in the package. An advisory lock makes servers that start together wait for each other. When a DBA runs the scripts instead, set `AutoMigrate = false` and give them the SQL:
+
+  ```csharp
+  string script = KairoPostgreSql.GenerateMigrationScript("kairo");               // a new database
+  string upgrade = KairoPostgreSql.GenerateMigrationScript("kairo", fromVersion: 1); // only the newer migrations
+  ```
+
+  The script runs in one transaction and records the versions it applies. With `AutoMigrate = false`, the storage checks the version on first use and fails with a clear error if a migration is missing.
+- **Schema name:** lowercase letters, digits and underscores, at most 57 characters, because the `LISTEN/NOTIFY` channel is `kairo_<schema>` and PostgreSQL limits channel names to 63.
+- **Workers fetch jobs with `FOR UPDATE SKIP LOCKED`**, so many servers can share one database and never run the same job twice at once.
+- **`LISTEN/NOTIFY` wakes idle workers** on every server as soon as a job is enqueued. PostgreSQL sends the notification only when the transaction commits.
+- **Transactional enqueue:** jobs created inside `EnlistTransaction` are saved only if your transaction commits:
+
+  ```csharp
+  await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync();
+  // ... save the order with this transaction ...
+  using (KairoPostgreSql.EnlistTransaction(transaction))
+  {
+      await jobs.EnqueueAsync<SendOrderEmailJob, OrderId>(orderId);
+  }
+  await transaction.CommitAsync();   // the job exists only from here on
+  ```
+
+## Writing a storage provider
+Implement `IJobStorage`, then run the shared conformance tests from `Kairo.Storage.Testing` against it:
+
+```csharp
+public class MyStorageConformanceTests : JobStorageConformanceTests
+{
+    protected override Task<IJobStorage> CreateStorageAsync() => Task.FromResult<IJobStorage>(new MyStorage());
+}
+```
+
 ## Testing your jobs
 `Kairo.Testing` runs jobs one by one on a fake clock, without a hosted server:
 
@@ -100,7 +140,7 @@ int runs = await host.AdvanceAsync(TimeSpan.FromMinutes(5));   // the job runs h
 |---|---|
 | `src/` | Library packages (`Kairo.*`), all trim/AOT compatible |
 | `tests/` | Unit and conformance tests |
-| `samples/` | Sample apps; the Minimal API sample is published with Native AOT in CI |
+| `samples/` | Sample apps; the Minimal API sample is published with Native AOT in CI and smoke-tested with in-memory and PostgreSQL storage (set `ConnectionStrings__Kairo` to use PostgreSQL) |
 
 ## Build
 Requires the .NET SDK pinned in `global.json`: 10.0.403 or later, the first SDK with the fix for the Brotli advisory GHSA-p3jp-9v83-76w9.

@@ -1,0 +1,482 @@
+using Npgsql;
+
+namespace Kairo.Storage.PostgreSql;
+
+/// <summary>
+/// Stores jobs in PostgreSQL. Safe to share between many servers: jobs are fetched with
+/// FOR UPDATE SKIP LOCKED, every write is one atomic statement or transaction, and
+/// LISTEN/NOTIFY wakes the workers of other servers when a job is enqueued.
+/// </summary>
+/// <remarks>
+/// Times are stored as timestamptz, which keeps microseconds; .NET's 100-nanosecond ticks are truncated.
+/// </remarks>
+public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
+{
+    private readonly NpgsqlDataSource _dataSource;
+    private readonly bool _ownsDataSource;
+    private readonly PostgreSqlStorageOptions _options;
+    private readonly PostgreSqlCommands _commands;
+    private readonly SemaphoreSlim _migrationLock = new SemaphoreSlim(1, 1);
+    private volatile bool _schemaReady;
+    private bool _disposed;
+
+    public PostgreSqlJobStorage(PostgreSqlStorageOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+
+        _options = options;
+        _commands = new PostgreSqlCommands(options.Schema);
+
+        if (options.DataSource is not null)
+        {
+            _dataSource = options.DataSource;
+            _ownsDataSource = false;
+        }
+        else
+        {
+            _dataSource = NpgsqlDataSource.Create(options.ConnectionString!);
+            _ownsDataSource = true;
+        }
+    }
+
+    internal NpgsqlDataSource DataSource => _dataSource;
+
+    internal string NotificationChannel => _commands.NotificationChannel;
+
+    public async Task<string> CreateAsync(JobRecord job, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ValidateNewJob(job);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        // Inside KairoPostgreSql.EnlistTransaction, the job is written with the app's transaction.
+        NpgsqlTransaction? enlisted = KairoPostgreSql.CurrentTransaction;
+        if (enlisted is not null)
+        {
+            NpgsqlConnection connection = GetConnection(enlisted);
+            return await CreateJobAsync(connection, enlisted, job, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using NpgsqlConnection ownConnection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await CreateJobAsync(ownConnection, transaction: null, job, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<JobRecord>> AcquireAsync(AcquireRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentOutOfRangeException.ThrowIfLessThan(request.MaxCount, 1);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.AcquireJobs, connection);
+        PostgreSqlParameters.AddTextArray(command, "queues", request.Queues);
+        PostgreSqlParameters.AddTime(command, "now", request.Now);
+        PostgreSqlParameters.AddInteger(command, "max_count", request.MaxCount);
+        PostgreSqlParameters.AddText(command, "owner", request.Owner);
+        PostgreSqlParameters.AddTime(command, "lease_expires_at", request.Now + request.LeaseDuration);
+
+        List<JobRecord> jobs = new List<JobRecord>();
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            jobs.Add(PostgreSqlRecordReader.ReadJob(reader));
+        }
+
+        return jobs;
+    }
+
+    public async Task<IReadOnlyCollection<string>> RenewLeasesAsync(
+        string owner,
+        IReadOnlyCollection<string> jobIds,
+        DateTimeOffset leaseExpiresAt,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(jobIds);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.RenewLeases, connection);
+        PostgreSqlParameters.AddTextArray(command, "ids", jobIds);
+        PostgreSqlParameters.AddText(command, "owner", owner);
+        PostgreSqlParameters.AddTime(command, "lease_expires_at", leaseExpiresAt);
+
+        List<string> renewedJobIds = new List<string>();
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            renewedJobIds.Add(reader.GetString(0));
+        }
+
+        return renewedJobIds;
+    }
+
+    public async Task<bool> TransitionAsync(JobTransition transition, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(transition);
+        ValidateTransition(transition);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        DateTimeOffset? completedAt = null;
+        if (transition.NewState.IsTerminal())
+        {
+            completedAt = transition.Now;
+        }
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.TransitionJob, connection);
+        PostgreSqlParameters.AddText(command, "id", transition.JobId);
+        PostgreSqlParameters.AddText(command, "owner", transition.Owner);
+        PostgreSqlParameters.AddSmallInt(command, "new_state", (int)transition.NewState);
+        PostgreSqlParameters.AddTime(command, "now", transition.Now);
+        PostgreSqlParameters.AddTime(command, "due_at", transition.DueAt);
+        PostgreSqlParameters.AddBoolean(command, "undo_attempt", transition.UndoAttempt);
+        PostgreSqlParameters.AddTime(command, "completed_at", completedAt);
+        PostgreSqlParameters.AddText(command, "reason", transition.Reason);
+        AddErrorParameters(command, transition.Error);
+
+        object? queue = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        if (queue is null)
+        {
+            // Not processing, or owned by another worker.
+            return false;
+        }
+
+        // A job given back (for example on shutdown) can run on another server at once.
+        if (transition.NewState == JobState.Enqueued)
+        {
+            await NotifyAsync(connection, transaction: null, (string)queue, cancellationToken).ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    public async Task<JobRecord?> GetAsync(string jobId, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.GetJob, connection);
+        PostgreSqlParameters.AddText(command, "id", jobId);
+
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return PostgreSqlRecordReader.ReadJob(reader);
+    }
+
+    public async Task<IReadOnlyList<JobHistoryEntry>> GetHistoryAsync(string jobId, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.GetHistory, connection);
+        PostgreSqlParameters.AddText(command, "job_id", jobId);
+
+        List<JobHistoryEntry> history = new List<JobHistoryEntry>();
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            history.Add(PostgreSqlRecordReader.ReadHistoryEntry(reader));
+        }
+
+        return history;
+    }
+
+    public async Task<RecurringJobRecord?> GetRecurringAsync(string name, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.GetRecurringJob, connection);
+        PostgreSqlParameters.AddText(command, "name", name);
+
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return PostgreSqlRecordReader.ReadRecurringJob(reader);
+    }
+
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.GetRecurringJobs, connection);
+
+        List<RecurringJobRecord> records = new List<RecurringJobRecord>();
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            records.Add(PostgreSqlRecordReader.ReadRecurringJob(reader));
+        }
+
+        return records;
+    }
+
+    public async Task SaveRecurringAsync(RecurringJobRecord record, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.SaveRecurringJob, connection);
+        PostgreSqlParameters.AddText(command, "name", record.Name);
+        PostgreSqlParameters.AddText(command, "job_name", record.JobName);
+        PostgreSqlParameters.AddText(command, "cron", record.Cron);
+        PostgreSqlParameters.AddText(command, "time_zone_id", record.TimeZoneId);
+        PostgreSqlParameters.AddText(command, "queue", record.Queue);
+        PostgreSqlParameters.AddText(command, "payload", record.Payload);
+        PostgreSqlParameters.AddSmallInt(command, "misfire", (int)record.Misfire);
+        PostgreSqlParameters.AddBoolean(command, "prevent_overlap", record.PreventOverlap);
+        PostgreSqlParameters.AddBoolean(command, "is_paused", record.IsPaused);
+        PostgreSqlParameters.AddTime(command, "next_run_at", record.NextRunAt);
+        PostgreSqlParameters.AddText(command, "last_job_id", record.LastJobId);
+        PostgreSqlParameters.AddTime(command, "updated_at", record.UpdatedAt);
+
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<bool> TryAdvanceRecurringAsync(RecurringAdvance advance, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(advance);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        RecurringRowLock rowLock = await LockRecurringJobAsync(connection, transaction, advance.Name, cancellationToken).ConfigureAwait(false);
+        if (!rowLock.Exists)
+        {
+            return false;
+        }
+
+        // Another scheduler already handled this tick.
+        if (rowLock.NextRunAt != advance.ExpectedNextRunAt)
+        {
+            return false;
+        }
+
+        string? lastJobId = null;
+        foreach (JobRecord job in advance.Jobs)
+        {
+            lastJobId = await CreateJobAsync(connection, transaction, job, cancellationToken).ConfigureAwait(false);
+        }
+
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.AdvanceRecurringJob, connection, transaction))
+        {
+            PostgreSqlParameters.AddText(command, "name", advance.Name);
+            PostgreSqlParameters.AddTime(command, "next_run_at", advance.NextRunAt);
+            PostgreSqlParameters.AddTime(command, "updated_at", advance.Now);
+            PostgreSqlParameters.AddText(command, "last_job_id", lastJobId);
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _migrationLock.Dispose();
+        if (_ownsDataSource)
+        {
+            await _dataSource.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Once per storage instance, on first use: creates or upgrades the tables, or, when
+    /// AutoMigrate is off, checks that a DBA applied every migration.
+    /// </summary>
+    internal async Task EnsureSchemaAsync(CancellationToken cancellationToken)
+    {
+        if (_schemaReady)
+        {
+            return;
+        }
+
+        await _migrationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!_schemaReady)
+            {
+                if (_options.AutoMigrate)
+                {
+                    await PostgreSqlMigrator.MigrateAsync(_dataSource, _options.Schema, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await VerifySchemaVersionAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                _schemaReady = true;
+            }
+        }
+        finally
+        {
+            _migrationLock.Release();
+        }
+    }
+
+    /// <summary>Fails early with a clear message, instead of with "relation does not exist" on the first query.</summary>
+    private async Task VerifySchemaVersionAsync(CancellationToken cancellationToken)
+    {
+        int current = await PostgreSqlMigrator.GetCurrentVersionAsync(_dataSource, _options.Schema, cancellationToken).ConfigureAwait(false);
+        int latest = PostgreSqlMigrator.LatestVersion;
+        if (current < latest)
+        {
+            throw new InvalidOperationException(
+                $"Kairo's PostgreSQL schema '{_options.Schema}' is at version {current}, but this version of Kairo needs {latest}. " +
+                $"Run the script from KairoPostgreSql.GenerateMigrationScript(\"{_options.Schema}\", {current}), or turn AutoMigrate on.");
+        }
+    }
+
+    private static NpgsqlConnection GetConnection(NpgsqlTransaction transaction)
+    {
+        NpgsqlConnection? connection = transaction.Connection;
+        if (connection is null)
+        {
+            throw new InvalidOperationException("The enlisted transaction is already committed or rolled back.");
+        }
+
+        return connection;
+    }
+
+    private static void ValidateNewJob(JobRecord job)
+    {
+        if (!job.State.IsWaiting())
+        {
+            throw new ArgumentException($"A new job must be Scheduled or Enqueued, not {job.State}.", nameof(job));
+        }
+    }
+
+    private static void ValidateTransition(JobTransition transition)
+    {
+        if (!JobTransition.IsValidNewState(transition.NewState))
+        {
+            throw new ArgumentException($"A processing job cannot move to {transition.NewState}.", nameof(transition));
+        }
+
+        if (transition.NewState == JobState.Scheduled && !transition.DueAt.HasValue)
+        {
+            throw new ArgumentException("A transition to Scheduled needs a DueAt.", nameof(transition));
+        }
+    }
+
+    private static void AddErrorParameters(NpgsqlCommand command, JobError? error)
+    {
+        PostgreSqlParameters.AddBoolean(command, "has_error", error is not null);
+        if (error is null)
+        {
+            PostgreSqlParameters.AddText(command, "error_type", null);
+            PostgreSqlParameters.AddText(command, "error_message", null);
+            PostgreSqlParameters.AddText(command, "error_details", null);
+            return;
+        }
+
+        PostgreSqlParameters.AddText(command, "error_type", error.Type);
+        PostgreSqlParameters.AddText(command, "error_message", error.Message);
+        PostgreSqlParameters.AddText(command, "error_details", error.Details);
+    }
+
+    /// <summary>
+    /// Inserts a job, or returns the id of the job with the same idempotency key.
+    /// Notifies the workers when the new job is due now.
+    /// </summary>
+    private async Task<string> CreateJobAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, JobRecord job, CancellationToken cancellationToken)
+    {
+        object? insertedId;
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.CreateJob, connection, transaction))
+        {
+            PostgreSqlParameters.AddText(command, "id", job.Id);
+            PostgreSqlParameters.AddText(command, "name", job.Name);
+            PostgreSqlParameters.AddText(command, "queue", job.Queue);
+            PostgreSqlParameters.AddText(command, "payload", job.Payload);
+            PostgreSqlParameters.AddSmallInt(command, "state", (int)job.State);
+            PostgreSqlParameters.AddTime(command, "created_at", job.CreatedAt);
+            PostgreSqlParameters.AddTime(command, "due_at", job.DueAt);
+            PostgreSqlParameters.AddInteger(command, "attempt", job.Attempt);
+            PostgreSqlParameters.AddInteger(command, "max_attempts", job.MaxAttempts);
+            PostgreSqlParameters.AddText(command, "idempotency_key", job.IdempotencyKey);
+            PostgreSqlParameters.AddText(command, "recurring_job_name", job.RecurringJobName);
+
+            try
+            {
+                insertedId = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                throw new InvalidOperationException($"A job with id '{job.Id}' already exists.", ex);
+            }
+        }
+
+        if (insertedId is null)
+        {
+            // The idempotency key exists; the job was not inserted.
+            return await FindJobIdByIdempotencyKeyAsync(connection, transaction, job.IdempotencyKey!, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (job.State == JobState.Enqueued)
+        {
+            await NotifyAsync(connection, transaction, job.Queue, cancellationToken).ConfigureAwait(false);
+        }
+
+        return (string)insertedId;
+    }
+
+    private async Task<string> FindJobIdByIdempotencyKeyAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string idempotencyKey, CancellationToken cancellationToken)
+    {
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.FindJobIdByIdempotencyKey, connection, transaction);
+        PostgreSqlParameters.AddText(command, "idempotency_key", idempotencyKey);
+
+        object? existingId = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        if (existingId is null)
+        {
+            throw new InvalidOperationException($"The job with idempotency key '{idempotencyKey}' was not found.");
+        }
+
+        return (string)existingId;
+    }
+
+    private async Task NotifyAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, string queue, CancellationToken cancellationToken)
+    {
+        if (!_options.UseNotifications)
+        {
+            return;
+        }
+
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.Notify, connection, transaction);
+        PostgreSqlParameters.AddText(command, "channel", _commands.NotificationChannel);
+        PostgreSqlParameters.AddText(command, "queue", queue);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<RecurringRowLock> LockRecurringJobAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken cancellationToken)
+    {
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.LockRecurringJob, connection, transaction);
+        PostgreSqlParameters.AddText(command, "name", name);
+
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return new RecurringRowLock(false, null);
+        }
+
+        return new RecurringRowLock(true, PostgreSqlRecordReader.GetNullableTime(reader, 0));
+    }
+
+    private sealed record RecurringRowLock(bool Exists, DateTimeOffset? NextRunAt);
+}

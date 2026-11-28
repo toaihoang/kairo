@@ -1,0 +1,99 @@
+using System.Data.Common;
+
+namespace Kairo.Storage.PostgreSql;
+
+/// <summary>
+/// Turns result rows into Kairo records. The column order matches the column lists in <see cref="PostgreSqlCommands"/>.
+/// </summary>
+internal static class PostgreSqlRecordReader
+{
+    public static JobRecord ReadJob(DbDataReader reader)
+    {
+        return new JobRecord
+        {
+            Id = reader.GetString(0),
+            Name = reader.GetString(1),
+            Queue = reader.GetString(2),
+            Payload = GetNullableString(reader, 3),
+            State = (JobState)reader.GetInt16(4),
+            CreatedAt = GetTime(reader, 5),
+            DueAt = GetTime(reader, 6),
+            Attempt = reader.GetInt32(7),
+            MaxAttempts = reader.GetInt32(8),
+            IdempotencyKey = GetNullableString(reader, 9),
+            RecurringJobName = GetNullableString(reader, 10),
+            LeaseOwner = GetNullableString(reader, 11),
+            LeaseExpiresAt = GetNullableTime(reader, 12),
+            CompletedAt = GetNullableTime(reader, 13),
+            LastError = ReadError(reader, 14),
+        };
+    }
+
+    public static JobHistoryEntry ReadHistoryEntry(DbDataReader reader)
+    {
+        return new JobHistoryEntry(
+            GetTime(reader, 0),
+            (JobState)reader.GetInt16(1),
+            GetNullableString(reader, 2),
+            GetNullableString(reader, 3),
+            ReadError(reader, 4));
+    }
+
+    public static RecurringJobRecord ReadRecurringJob(DbDataReader reader)
+    {
+        return new RecurringJobRecord
+        {
+            Name = reader.GetString(0),
+            JobName = reader.GetString(1),
+            Cron = reader.GetString(2),
+            TimeZoneId = GetNullableString(reader, 3),
+            Queue = GetNullableString(reader, 4),
+            Payload = GetNullableString(reader, 5),
+            Misfire = (Misfire)reader.GetInt16(6),
+            PreventOverlap = reader.GetBoolean(7),
+            IsPaused = reader.GetBoolean(8),
+            NextRunAt = GetNullableTime(reader, 9),
+            LastJobId = GetNullableString(reader, 10),
+            UpdatedAt = GetTime(reader, 11),
+        };
+    }
+
+    public static DateTimeOffset? GetNullableTime(DbDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+        {
+            return null;
+        }
+
+        return GetTime(reader, ordinal);
+    }
+
+    /// <summary>Reads the three error columns that start at <paramref name="typeOrdinal"/> (type, message, details).</summary>
+    private static JobError? ReadError(DbDataReader reader, int typeOrdinal)
+    {
+        string? type = GetNullableString(reader, typeOrdinal);
+        if (type is null)
+        {
+            return null;
+        }
+
+        string message = GetNullableString(reader, typeOrdinal + 1) ?? string.Empty;
+        string? details = GetNullableString(reader, typeOrdinal + 2);
+        return new JobError(type, message, details);
+    }
+
+    private static DateTimeOffset GetTime(DbDataReader reader, int ordinal)
+    {
+        return reader.GetFieldValue<DateTimeOffset>(ordinal);
+    }
+
+    private static string? GetNullableString(DbDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+        {
+            return null;
+        }
+
+        return reader.GetString(ordinal);
+    }
+}

@@ -4,8 +4,12 @@ using Kairo.Storage;
 
 WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
 
+// With ConnectionStrings:Kairo set (for example ConnectionStrings__Kairo="Host=localhost;Username=postgres;Password=..."),
+// jobs are stored in PostgreSQL; otherwise in memory.
+string? postgreSqlConnectionString = builder.Configuration.GetConnectionString("Kairo");
+
 builder.Services.AddKairo(builder.Configuration.GetSection(KairoOptions.SectionName), kairo => kairo
-    .UseInMemoryStorage()
+    .UseSampleStorage(postgreSqlConnectionString)
     .AddJsonTypeInfoResolver(SampleJsonContext.Default)
 
     // Jobs marked with [Job] (HeartbeatJob). Call it before AddRecurringJob for those jobs.
@@ -57,3 +61,16 @@ app.MapGet("/jobs/{id}", async (string id, IJobStorage storage, CancellationToke
 });
 
 app.Run();
+
+internal static class SampleStorage
+{
+    public static KairoBuilder UseSampleStorage(this KairoBuilder kairo, string? postgreSqlConnectionString)
+    {
+        if (string.IsNullOrWhiteSpace(postgreSqlConnectionString))
+        {
+            return kairo.UseInMemoryStorage();
+        }
+
+        return kairo.UsePostgreSqlStorage(postgreSqlConnectionString);
+    }
+}

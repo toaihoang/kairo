@@ -1,0 +1,377 @@
+using Kairo.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace Kairo.Storage.PostgreSql.Tests;
+
+/// <summary>Behavior specific to PostgreSQL: migrations, transactional enqueue and notifications.</summary>
+[Collection(SharedPostgreSql.Name)]
+public class PostgreSqlStorageTests
+{
+    private static readonly DateTimeOffset s_now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    private readonly PostgreSqlFixture _fixture;
+
+    public PostgreSqlStorageTests(PostgreSqlFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    [Fact]
+    public async Task Migration_RunsOnce_EvenWhenManyServersStartTogether()
+    {
+        string schema = PostgreSqlFixture.NewSchemaName();
+        List<PostgreSqlJobStorage> storages = new List<PostgreSqlJobStorage>();
+        for (int i = 0; i < 5; i++)
+        {
+            storages.Add(_fixture.CreateStorage(schema));
+        }
+
+        List<Task> firstUses = new List<Task>();
+        foreach (PostgreSqlJobStorage storage in storages)
+        {
+            firstUses.Add(storage.GetRecurringJobsAsync(CancellationToken.None));
+        }
+
+        await Task.WhenAll(firstUses);
+
+        List<int> versions = await QueryVersionsAsync(schema);
+        Assert.Equal(new[] { 1 }, versions);
+
+        foreach (PostgreSqlJobStorage storage in storages)
+        {
+            await storage.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public void Migrations_AreEmbeddedAndNumberedFromOne()
+    {
+        List<PostgreSqlMigrator.Migration> migrations = PostgreSqlMigrator.LoadMigrations();
+
+        Assert.NotEmpty(migrations);
+        for (int i = 0; i < migrations.Count; i++)
+        {
+            Assert.Equal(i + 1, migrations[i].Version);
+        }
+    }
+
+    [Theory]
+    [InlineData("Kairo")]
+    [InlineData("kairo; drop table x")]
+    [InlineData("1kairo")]
+    public void InvalidSchemaName_IsRejected(string schema)
+    {
+        PostgreSqlStorageOptions options = new PostgreSqlStorageOptions { ConnectionString = _fixture.ConnectionString, Schema = schema };
+
+        Assert.Throws<ArgumentException>(() => new PostgreSqlJobStorage(options));
+    }
+
+    [Fact]
+    public void SchemaName_LongerThanMaxSchemaLength_IsRejected()
+    {
+        string tooLong = new string('k', PostgreSqlStorageOptions.MaxSchemaLength + 1);
+        PostgreSqlStorageOptions options = new PostgreSqlStorageOptions { ConnectionString = _fixture.ConnectionString, Schema = tooLong };
+
+        Assert.Throws<ArgumentException>(() => new PostgreSqlJobStorage(options));
+    }
+
+    [Fact]
+    public async Task LongestSchemaName_CanEnqueueAndNotify()
+    {
+        string schema = "s" + Guid.NewGuid().ToString("N") + new string('x', PostgreSqlStorageOptions.MaxSchemaLength - 33);
+        await using PostgreSqlJobStorage storage = _fixture.CreateStorage(schema);
+
+        // Enqueued jobs send a NOTIFY on "kairo_" + schema, which fails when the name is too long.
+        string id = await storage.CreateAsync(NewJob("job"), CancellationToken.None);
+
+        Assert.Equal("job", id);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnlistedTransaction_KeepsTheJob_OnlyWhenItCommits(bool commit)
+    {
+        await using PostgreSqlJobStorage storage = _fixture.CreateStorage();
+        await using NpgsqlConnection connection = await storage.DataSource.OpenConnectionAsync();
+        await storage.EnsureSchemaAsync(CancellationToken.None);
+
+        await using (NpgsqlTransaction transaction = await connection.BeginTransactionAsync())
+        {
+            using (KairoPostgreSql.EnlistTransaction(transaction))
+            {
+                await storage.CreateAsync(NewJob("job"), CancellationToken.None);
+            }
+
+            // Not visible to other connections before the commit.
+            Assert.Null(await storage.GetAsync("job", CancellationToken.None));
+
+            if (commit)
+            {
+                await transaction.CommitAsync();
+            }
+            else
+            {
+                await transaction.RollbackAsync();
+            }
+        }
+
+        JobRecord? job = await storage.GetAsync("job", CancellationToken.None);
+        Assert.Equal(commit, job is not null);
+    }
+
+    [Fact]
+    public async Task JobClient_RunsJobsThroughPostgreSql_WithRetries()
+    {
+        JobProbe probe = new JobProbe();
+        string schema = PostgreSqlFixture.NewSchemaName();
+        await using KairoTestHost host = KairoTestHost.Create(
+            kairo => kairo
+                .UsePostgreSqlStorage(_fixture.ConnectionString, options => options.Schema = schema)
+                .AddJob<FlakyJob, string>(configure: options => options.Backoff = Backoff.Fixed(TimeSpan.FromMinutes(1))),
+            services => services.AddSingleton(probe));
+
+        string jobId = await host.Client.EnqueueAsync<FlakyJob, string>("hello");
+
+        Assert.Equal(1, await host.RunDueJobsAsync());
+        Assert.Equal(JobState.Scheduled, (await host.GetJobAsync(jobId)).State);
+        Assert.Equal(1, await host.AdvanceAsync(TimeSpan.FromMinutes(1)));
+
+        JobRecord job = await host.GetJobAsync(jobId);
+        Assert.Equal(JobState.Succeeded, job.State);
+        Assert.Equal(2, job.Attempt);
+        Assert.Equal(new[] { "hello", "hello" }, probe.Payloads);
+    }
+
+    [Fact]
+    public async Task JobCreatedByAnotherProcess_WakesAnIdleServer_ThroughNotify()
+    {
+        JobProbe probe = new JobProbe();
+        string schema = PostgreSqlFixture.NewSchemaName();
+
+        HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(probe);
+        builder.Services.AddKairo(kairo => kairo
+            .UsePostgreSqlStorage(_fixture.ConnectionString, options => options.Schema = schema)
+            .AddJob<FlakyJob, string>("flaky")
+            .Configure(options => options.PollInterval = TimeSpan.FromMinutes(10)));
+        using IHost host = builder.Build();
+        await host.StartAsync();
+
+        // Give the listener time to connect, so the wake-up below can only come from NOTIFY.
+        await Task.Delay(TimeSpan.FromSeconds(1));
+
+        // A separate storage instance plays "another process": no in-process signal reaches the server.
+        await using PostgreSqlJobStorage otherProcess = _fixture.CreateStorage(schema);
+        JobRecord job = NewJob("from-another-process") with { Name = "flaky", Payload = "\"hi\"", CreatedAt = DateTimeOffset.UtcNow, DueAt = DateTimeOffset.UtcNow };
+        await otherProcess.CreateAsync(job, CancellationToken.None);
+
+        await probe.WaitForPayloadsAsync(1, TimeSpan.FromSeconds(10));
+        await host.StopAsync();
+    }
+
+    [Fact]
+    public async Task ManyServersOnOneDatabase_RunEveryJobExactlyOnce()
+    {
+        const int ServerCount = 3;
+        const int JobCount = 60;
+        JobProbe probe = new JobProbe();
+        string schema = PostgreSqlFixture.NewSchemaName();
+
+        // The servers share one schema. They run in this process but have their own storage
+        // instances and connection pools, like separate processes would.
+        List<IHost> servers = new List<IHost>();
+        for (int i = 0; i < ServerCount; i++)
+        {
+            HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+            builder.Logging.ClearProviders();
+            builder.Services.AddSingleton(probe);
+            string serverName = "server-" + i;
+            builder.Services.AddKairo(kairo => kairo
+                .UsePostgreSqlStorage(_fixture.ConnectionString, options => options.Schema = schema)
+                .AddJob<RecordingJob, string>("recording")
+                .Configure(options =>
+                {
+                    options.ServerName = serverName;
+                    options.PollInterval = TimeSpan.FromMilliseconds(50);
+                }));
+            servers.Add(builder.Build());
+        }
+
+        foreach (IHost server in servers)
+        {
+            await server.StartAsync();
+        }
+
+        await using PostgreSqlJobStorage producer = _fixture.CreateStorage(schema);
+        List<string> expected = new List<string>();
+        for (int i = 0; i < JobCount; i++)
+        {
+            string payload = "job-" + i;
+            expected.Add(payload);
+            JobRecord job = NewJob(payload) with { Name = "recording", Payload = "\"" + payload + "\"", CreatedAt = DateTimeOffset.UtcNow, DueAt = DateTimeOffset.UtcNow };
+            await producer.CreateAsync(job, CancellationToken.None);
+        }
+
+        await probe.WaitForPayloadsAsync(JobCount, TimeSpan.FromSeconds(30));
+
+        // Wait a little longer: a job run twice would show up here.
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+
+        foreach (IHost server in servers)
+        {
+            await server.StopAsync();
+            server.Dispose();
+        }
+
+        List<string> payloads = probe.Payloads;
+        payloads.Sort(StringComparer.Ordinal);
+        expected.Sort(StringComparer.Ordinal);
+        Assert.Equal(expected, payloads);
+
+        foreach (string id in expected)
+        {
+            JobRecord? job = await producer.GetAsync(id, CancellationToken.None);
+            Assert.NotNull(job);
+            Assert.Equal(JobState.Succeeded, job.State);
+            Assert.Equal(1, job.Attempt);
+        }
+    }
+
+    [Fact]
+    public async Task AutoMigrateOff_WithoutTheScript_FailsWithAClearError()
+    {
+        await using PostgreSqlJobStorage storage = CreateStorageWithoutAutoMigrate(PostgreSqlFixture.NewSchemaName());
+
+        InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => storage.GetAsync("job", CancellationToken.None));
+
+        Assert.Contains("GenerateMigrationScript", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GeneratedScript_CreatesTheSameTablesAsAutoMigrate_AndTheStorageAcceptsThem()
+    {
+        string scripted = PostgreSqlFixture.NewSchemaName();
+        string migrated = PostgreSqlFixture.NewSchemaName();
+        await using NpgsqlDataSource dataSource = NpgsqlDataSource.Create(_fixture.ConnectionString);
+
+        // What a DBA does.
+        await using (NpgsqlCommand command = dataSource.CreateCommand(KairoPostgreSql.GenerateMigrationScript(scripted)))
+        {
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await using (PostgreSqlJobStorage autoMigrated = _fixture.CreateStorage(migrated))
+        {
+            await autoMigrated.EnsureSchemaAsync(CancellationToken.None);
+        }
+
+        Assert.Equal(await DescribeTablesAsync(dataSource, migrated), await DescribeTablesAsync(dataSource, scripted));
+        Assert.Equal(await QueryVersionsAsync(migrated), await QueryVersionsAsync(scripted));
+
+        await using PostgreSqlJobStorage storage = CreateStorageWithoutAutoMigrate(scripted);
+        await storage.CreateAsync(NewJob("job"), CancellationToken.None);
+        Assert.NotNull(await storage.GetAsync("job", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GeneratedScript_RunTwice_FailsAndChangesNothing()
+    {
+        string schema = PostgreSqlFixture.NewSchemaName();
+        string script = KairoPostgreSql.GenerateMigrationScript(schema);
+        await using NpgsqlDataSource dataSource = NpgsqlDataSource.Create(_fixture.ConnectionString);
+        await using (NpgsqlCommand first = dataSource.CreateCommand(script))
+        {
+            await first.ExecuteNonQueryAsync();
+        }
+
+        await using (NpgsqlCommand second = dataSource.CreateCommand(script))
+        {
+            await Assert.ThrowsAsync<PostgresException>(() => second.ExecuteNonQueryAsync());
+        }
+
+        Assert.Equal(new[] { 1 }, await QueryVersionsAsync(schema));
+    }
+
+    [Fact]
+    public void GeneratedScript_FromTheLatestVersion_HasNoMigrations()
+    {
+        string script = KairoPostgreSql.GenerateMigrationScript("kairo", PostgreSqlMigrator.LatestVersion);
+
+        Assert.DoesNotContain("create table kairo.jobs", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("insert into kairo.schema_versions", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GeneratedScript_RejectsAnInvalidSchemaName()
+    {
+        Assert.Throws<ArgumentException>(() => KairoPostgreSql.GenerateMigrationScript("kairo; drop table x"));
+    }
+
+    private PostgreSqlJobStorage CreateStorageWithoutAutoMigrate(string schema)
+    {
+        PostgreSqlStorageOptions options = new PostgreSqlStorageOptions
+        {
+            ConnectionString = _fixture.ConnectionString,
+            Schema = schema,
+            AutoMigrate = false,
+        };
+        return new PostgreSqlJobStorage(options);
+    }
+
+    /// <summary>Every column of every table in the schema, as "table.column type nullable", in a stable order.</summary>
+    private static async Task<List<string>> DescribeTablesAsync(NpgsqlDataSource dataSource, string schema)
+    {
+        const string Sql = """
+            select table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable
+            from information_schema.columns
+            where table_schema = @schema
+            order by table_name, ordinal_position
+            """;
+        await using NpgsqlCommand command = dataSource.CreateCommand(Sql);
+        command.Parameters.Add(new NpgsqlParameter<string>("schema", schema));
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync();
+
+        List<string> columns = new List<string>();
+        while (await reader.ReadAsync())
+        {
+            columns.Add(reader.GetString(0));
+        }
+
+        return columns;
+    }
+
+    private async Task<List<int>> QueryVersionsAsync(string schema)
+    {
+        await using NpgsqlDataSource dataSource = NpgsqlDataSource.Create(_fixture.ConnectionString);
+        await using NpgsqlCommand command = dataSource.CreateCommand("select version from " + schema + ".schema_versions order by version");
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync();
+
+        List<int> versions = new List<int>();
+        while (await reader.ReadAsync())
+        {
+            versions.Add(reader.GetInt32(0));
+        }
+
+        return versions;
+    }
+
+    private static JobRecord NewJob(string id)
+    {
+        return new JobRecord
+        {
+            Id = id,
+            Name = "test-job",
+            Queue = KairoOptions.DefaultQueue,
+            State = JobState.Enqueued,
+            CreatedAt = s_now,
+            DueAt = s_now,
+            MaxAttempts = 3,
+        };
+    }
+}

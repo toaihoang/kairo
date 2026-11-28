@@ -54,4 +54,7 @@ internal static partial class Log
 
     [LoggerMessage(17, LogLevel.Error, "An unexpected error stopped job {JobId}.")]
     public static partial void JobCrashed(ILogger logger, Exception exception, string jobId);
+
+    [LoggerMessage(18, LogLevel.Error, "Notification listener {Listener} stopped; workers fall back to polling.")]
+    public static partial void NotificationListenerFailed(ILogger logger, Exception exception, string listener);
 }

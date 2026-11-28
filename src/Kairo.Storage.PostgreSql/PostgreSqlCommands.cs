@@ -1,0 +1,187 @@
+namespace Kairo.Storage.PostgreSql;
+
+/// <summary>
+/// The SQL text of every storage operation, with the schema name filled in once.
+/// Job states are numbers: 0 = Scheduled, 1 = Enqueued, 2 = Processing.
+/// </summary>
+internal sealed class PostgreSqlCommands
+{
+    private const string JobColumns = """
+        id, name, queue, payload, state, created_at, due_at, attempt, max_attempts,
+        idempotency_key, recurring_job_name, lease_owner, lease_expires_at, completed_at,
+        last_error_type, last_error_message, last_error_details
+        """;
+
+    private const string RecurringJobColumns = """
+        name, job_name, cron, time_zone_id, queue, payload, misfire, prevent_overlap,
+        is_paused, next_run_at, last_job_id, updated_at
+        """;
+
+    public PostgreSqlCommands(string schema)
+    {
+        Schema = schema;
+        NotificationChannel = "kairo_" + schema;
+
+        // Inserts the job and its first history entry in one statement.
+        // A job whose idempotency key exists is skipped, and no row comes back.
+        CreateJob = $"""
+            with inserted as (
+                insert into {schema}.jobs ({JobColumns})
+                values (@id, @name, @queue, @payload, @state, @created_at, @due_at, @attempt, @max_attempts,
+                        @idempotency_key, @recurring_job_name, null, null, null, null, null, null)
+                on conflict (idempotency_key) where idempotency_key is not null do nothing
+                returning id, state, created_at
+            ),
+            history as (
+                insert into {schema}.job_history (job_id, at, state)
+                select id, created_at, state from inserted
+            )
+            select id from inserted
+            """;
+
+        FindJobIdByIdempotencyKey = $"select id from {schema}.jobs where idempotency_key = @idempotency_key";
+
+        // Locks the due jobs with SKIP LOCKED: rows locked by another worker are skipped, not waited for,
+        // so workers never take the same job. Then gives them a lease and writes their history.
+        AcquireJobs = $"""
+            with picked as (
+                select id, state as previous_state
+                from {schema}.jobs
+                where queue = any(@queues)
+                  and (
+                        (state in (0, 1) and due_at <= @now)
+                     or (state = 2 and lease_expires_at <= @now)
+                  )
+                order by due_at, id
+                limit @max_count
+                for update skip locked
+            ),
+            taken as (
+                update {schema}.jobs as job
+                set state = 2,
+                    attempt = job.attempt + 1,
+                    lease_owner = @owner,
+                    lease_expires_at = @lease_expires_at
+                from picked
+                where job.id = picked.id
+                returning job.*, picked.previous_state
+            ),
+            history as (
+                insert into {schema}.job_history (job_id, at, state, owner, reason)
+                select id, @now, 2, @owner,
+                       case when previous_state = 2 then 'The previous lease expired.' else null end
+                from taken
+            )
+            select {JobColumns} from taken
+            order by due_at, id
+            """;
+
+        RenewLeases = $"""
+            update {schema}.jobs
+            set lease_expires_at = @lease_expires_at
+            where id = any(@ids) and state = 2 and lease_owner = @owner
+            returning id
+            """;
+
+        // Only the current lease owner may move a processing job; otherwise no row comes back.
+        // An error replaces the stored one; no error keeps it.
+        TransitionJob = $"""
+            with updated as (
+                update {schema}.jobs
+                set state = @new_state,
+                    due_at = coalesce(@due_at, due_at),
+                    attempt = case when @undo_attempt then attempt - 1 else attempt end,
+                    lease_owner = null,
+                    lease_expires_at = null,
+                    completed_at = @completed_at,
+                    last_error_type = case when @has_error then @error_type else last_error_type end,
+                    last_error_message = case when @has_error then @error_message else last_error_message end,
+                    last_error_details = case when @has_error then @error_details else last_error_details end
+                where id = @id and state = 2 and lease_owner = @owner
+                returning id, queue
+            ),
+            history as (
+                insert into {schema}.job_history (job_id, at, state, owner, reason, error_type, error_message, error_details)
+                select id, @now, @new_state, @owner, @reason, @error_type, @error_message, @error_details
+                from updated
+            )
+            select queue from updated
+            """;
+
+        GetJob = $"select {JobColumns} from {schema}.jobs where id = @id";
+
+        GetHistory = $"""
+            select at, state, owner, reason, error_type, error_message, error_details
+            from {schema}.job_history
+            where job_id = @job_id
+            order by id
+            """;
+
+        GetRecurringJob = $"select {RecurringJobColumns} from {schema}.recurring_jobs where name = @name";
+
+        GetRecurringJobs = $"select {RecurringJobColumns} from {schema}.recurring_jobs order by name";
+
+        SaveRecurringJob = $"""
+            insert into {schema}.recurring_jobs ({RecurringJobColumns})
+            values (@name, @job_name, @cron, @time_zone_id, @queue, @payload, @misfire, @prevent_overlap,
+                    @is_paused, @next_run_at, @last_job_id, @updated_at)
+            on conflict (name) do update
+            set job_name = excluded.job_name,
+                cron = excluded.cron,
+                time_zone_id = excluded.time_zone_id,
+                queue = excluded.queue,
+                payload = excluded.payload,
+                misfire = excluded.misfire,
+                prevent_overlap = excluded.prevent_overlap,
+                is_paused = excluded.is_paused,
+                next_run_at = excluded.next_run_at,
+                last_job_id = excluded.last_job_id,
+                updated_at = excluded.updated_at
+            """;
+
+        // Locks the recurring job row until the transaction ends, so two schedulers advance it one after the other.
+        LockRecurringJob = $"select next_run_at from {schema}.recurring_jobs where name = @name for update";
+
+        // A tick without new jobs (all skipped) keeps the previous last_job_id.
+        AdvanceRecurringJob = $"""
+            update {schema}.recurring_jobs
+            set next_run_at = @next_run_at,
+                last_job_id = coalesce(@last_job_id, last_job_id),
+                updated_at = @updated_at
+            where name = @name
+            """;
+
+        // Delivered to listeners when the transaction commits, never for a rolled-back job.
+        Notify = "select pg_notify(@channel, @queue)";
+    }
+
+    public string Schema { get; }
+
+    public string NotificationChannel { get; }
+
+    public string CreateJob { get; }
+
+    public string FindJobIdByIdempotencyKey { get; }
+
+    public string AcquireJobs { get; }
+
+    public string RenewLeases { get; }
+
+    public string TransitionJob { get; }
+
+    public string GetJob { get; }
+
+    public string GetHistory { get; }
+
+    public string GetRecurringJob { get; }
+
+    public string GetRecurringJobs { get; }
+
+    public string SaveRecurringJob { get; }
+
+    public string LockRecurringJob { get; }
+
+    public string AdvanceRecurringJob { get; }
+
+    public string Notify { get; }
+}

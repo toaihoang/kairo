@@ -8,6 +8,19 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # For the AOT smoke test on PostgreSQL. The storage tests start their own container with Testcontainers.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -41,5 +54,18 @@ jobs:
           job_id=$(curl -sf -X POST "http://localhost:5000/welcome?email=retry@example.com" | awk '{print $3}')
           sleep 5
           result=$(curl -sf "http://localhost:5000/jobs/$job_id")
+          echo "$result"
+          echo "$result" | grep -q "Succeeded, attempt 2"
+
+      # The same check with PostgreSQL storage: Npgsql, the migrations and LISTEN/NOTIFY under Native AOT.
+      - name: Smoke test AOT sample on PostgreSQL
+        env:
+          ConnectionStrings__Kairo: Host=localhost;Username=postgres;Password=postgres
+        run: |
+          ./aot/Kairo.Samples.MinimalApi --urls http://localhost:5001 &
+          for i in $(seq 1 30); do curl -sf http://localhost:5001/ > /dev/null && break; sleep 1; done
+          job_id=$(curl -sf -X POST "http://localhost:5001/welcome?email=retry@example.com" | awk '{print $3}')
+          sleep 5
+          result=$(curl -sf "http://localhost:5001/jobs/$job_id")
           echo "$result"
           echo "$result" | grep -q "Succeeded, attempt 2"
