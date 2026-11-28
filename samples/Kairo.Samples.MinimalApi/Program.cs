@@ -5,12 +5,14 @@ using Kairo.Storage;
 WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
 
 // Storage: PostgreSQL with ConnectionStrings:Kairo (ConnectionStrings__Kairo="Host=localhost;Username=postgres;Password=..."),
-// a JSON file with KairoJsonFile (KairoJsonFile=data/kairo.json), otherwise in memory.
+// Redis with KairoRedis (KairoRedis=localhost:6379), a JSON file with KairoJsonFile (KairoJsonFile=data/kairo.json),
+// otherwise in memory.
 string? postgreSqlConnectionString = builder.Configuration.GetConnectionString("Kairo");
+string? redisConnectionString = builder.Configuration["KairoRedis"];
 string? jsonFilePath = builder.Configuration["KairoJsonFile"];
 
 builder.Services.AddKairo(builder.Configuration.GetSection(KairoOptions.SectionName), kairo => kairo
-    .UseSampleStorage(postgreSqlConnectionString, jsonFilePath)
+    .UseSampleStorage(postgreSqlConnectionString, redisConnectionString, jsonFilePath)
     .AddJsonTypeInfoResolver(SampleJsonContext.Default)
 
     // Jobs marked with [Job] (HeartbeatJob). Call it before AddRecurringJob for those jobs.
@@ -73,11 +75,16 @@ app.Run();
 
 internal static class SampleStorage
 {
-    public static KairoBuilder UseSampleStorage(this KairoBuilder kairo, string? postgreSqlConnectionString, string? jsonFilePath)
+    public static KairoBuilder UseSampleStorage(this KairoBuilder kairo, string? postgreSqlConnectionString, string? redisConnectionString, string? jsonFilePath)
     {
         if (!string.IsNullOrWhiteSpace(postgreSqlConnectionString))
         {
             return kairo.UsePostgreSqlStorage(postgreSqlConnectionString);
+        }
+
+        if (!string.IsNullOrWhiteSpace(redisConnectionString))
+        {
+            return kairo.UseRedisStorage(redisConnectionString);
         }
 
         if (!string.IsNullOrWhiteSpace(jsonFilePath))

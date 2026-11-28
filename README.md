@@ -2,7 +2,7 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **preview**, preparing the first release, 0.1.0. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a dashboard (phase 7), retention of finished jobs (phase 8), managing jobs from code and the dashboard (phase 9), SQL Server storage (phase 10), API docs and NuGet packages (phase 11), and JSON file storage (phase 12).
+> Status: **preview**, preparing the first release, 0.1.0. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a dashboard (phase 7), retention of finished jobs (phase 8), managing jobs from code and the dashboard (phase 9), SQL Server storage (phase 10), API docs and NuGet packages (phase 11), JSON file storage (phase 12), and Redis storage (phase 13).
 
 ## Packages
 | Package | What it adds |
@@ -14,6 +14,7 @@ Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *
 | `Kairo.Storage.PostgreSql` | PostgreSQL storage |
 | `Kairo.Storage.SqlServer` | SQL Server and Azure SQL storage |
 | `Kairo.Storage.JsonFile` | Durable storage in a JSON file, for one process without a database |
+| `Kairo.Storage.Redis` | Redis storage, also on Redis Cluster |
 | `Kairo.Dashboard` | The web dashboard, for ASP.NET Core apps |
 | `Kairo.Testing` | `KairoTestHost`: runs jobs one by one on a fake clock in unit tests |
 | `Kairo.Storage.Testing` | The conformance tests for storage providers |
@@ -172,6 +173,20 @@ services.AddKairo(kairo => kairo
 - **Transactional enqueue** works as with PostgreSQL, with `KairoSqlServer.EnlistTransaction(sqlTransaction)`.
 - **Native AOT:** Kairo's own code is AOT-safe, but `Microsoft.Data.SqlClient` 8 still reports trim warnings (Azure authentication discovery and `System.Configuration`), so an AOT publish with warnings as errors fails. A Native AOT binary with SQL authentication does work. `Microsoft.Data.SqlClient` also needs ICU, so the app must not set `InvariantGlobalization`.
 
+## Redis storage
+```csharp
+services.AddKairo(kairo => kairo
+    .UseRedisStorage("localhost:6379", options => options.Prefix = "kairo")
+    .AddKairoJobs());
+```
+
+- **Atomic Lua scripts.** Every operation is one Lua script, and Redis runs a script alone, so many servers can share one Redis. They take jobs, renew leases and resolve continuations without races, and there is no locking on the client side.
+- **Redis Cluster.** Every key starts with the prefix as a hash tag (`{kairo}:job:...`), so all of Kairo's keys live in one slot, and the scripts work on a cluster too. Kairo's load then sits on one node.
+- **Pub/sub wakes idle workers** on every server when a job is enqueued, as `LISTEN/NOTIFY` does for PostgreSQL. StackExchange.Redis subscribes again after a lost connection.
+- **Configure Redis to keep the data.** Turn on persistence (`appendonly yes`, with `appendfsync everysec` or `always`) and use `maxmemory-policy noeviction`. Without them, jobs are lost when Redis restarts or evicts keys under memory pressure.
+- **Times** are kept to the microsecond, as in PostgreSQL.
+- **Native AOT:** StackExchange.Redis 3 reports no trim warnings; CI runs the AOT sample on Redis.
+
 ## JSON file storage
 ```csharp
 services.AddKairo(kairo => kairo
@@ -320,7 +335,7 @@ int runs = await host.AdvanceAsync(TimeSpan.FromMinutes(5));   // the job runs h
   - Jobs are owned through leases, so a crashed node's jobs are picked up again.
   - One leader schedules recurring jobs, so they are not duplicated.
 - **Reflection-free:** a source generator registers jobs and payload serializers, so apps can publish with Native AOT.
-- **Pluggable storage:** InMemory, PostgreSQL, SQL Server and a JSON file are done; Redis is planned.
+- **Pluggable storage:** InMemory, PostgreSQL, SQL Server, Redis and a JSON file.
 - **Observable:** OpenTelemetry traces and metrics, health checks and an embedded dashboard.
 
 ## Repository layout
@@ -328,7 +343,7 @@ int runs = await host.AdvanceAsync(TimeSpan.FromMinutes(5));   // the job runs h
 |---|---|
 | `src/` | Library packages (`Kairo.*`), all trim/AOT compatible |
 | `tests/` | Unit and conformance tests |
-| `samples/` | Sample apps; the Minimal API sample is published with Native AOT in CI and smoke-tested with in-memory, PostgreSQL and JSON file storage (set `ConnectionStrings__Kairo` for PostgreSQL, or `KairoJsonFile` for a JSON file) |
+| `samples/` | Sample apps; the Minimal API sample is published with Native AOT in CI and smoke-tested with in-memory, PostgreSQL, Redis and JSON file storage (set `ConnectionStrings__Kairo` for PostgreSQL, `KairoRedis` for Redis, or `KairoJsonFile` for a JSON file) |
 
 ## Build
 Requires the .NET SDK pinned in `global.json`: 10.0.403 or later, the first SDK with the fix for the Brotli advisory GHSA-p3jp-9v83-76w9.

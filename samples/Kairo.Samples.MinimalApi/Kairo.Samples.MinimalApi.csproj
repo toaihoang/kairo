@@ -16,6 +16,7 @@
     <!-- Also referenced so that the AOT publish in CI checks Npgsql for trim and AOT warnings. -->
     <ProjectReference Include="..\..\src\Kairo.Storage.PostgreSql\Kairo.Storage.PostgreSql.csproj" />
     <ProjectReference Include="..\..\src\Kairo.Storage.JsonFile\Kairo.Storage.JsonFile.csproj" />
+    <ProjectReference Include="..\..\src\Kairo.Storage.Redis\Kairo.Storage.Redis.csproj" />
     <ProjectReference Include="..\..\src\Kairo.SourceGenerator\Kairo.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

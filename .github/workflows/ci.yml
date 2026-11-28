@@ -10,7 +10,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # For the AOT smoke test on PostgreSQL. The storage tests start their own container with Testcontainers.
+    # For the AOT smoke tests on PostgreSQL and Redis. The storage tests start their own containers with Testcontainers.
     services:
       postgres:
         image: postgres:17-alpine
@@ -20,6 +20,15 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -101,6 +110,20 @@ jobs:
           curl -sf http://localhost:5001/health | grep -q Healthy
           curl -sf http://localhost:5001/kairo/ | grep -q "Overview - Kairo"
           curl -sf "http://localhost:5001/kairo/jobs/$job_id" | grep -q "Succeeded"
+
+      # The same check with Redis storage: StackExchange.Redis, the Lua scripts and pub/sub under Native AOT.
+      - name: Smoke test AOT sample on Redis
+        env:
+          KairoRedis: localhost:6379
+        run: |
+          ./aot/Kairo.Samples.MinimalApi --urls http://localhost:5003 &
+          for _ in $(seq 1 30); do curl -sf http://localhost:5003/ > /dev/null && break; sleep 1; done
+          job_id=$(curl -sf -X POST "http://localhost:5003/welcome?email=retry@example.com" | awk '{print $3}')
+          sleep 5
+          result=$(curl -sf "http://localhost:5003/jobs/$job_id")
+          echo "$result"
+          echo "$result" | grep -q "Succeeded, attempt 2"
+          curl -sf http://localhost:5003/kairo/ | grep -q "Overview - Kairo"
 
       # The JSON file storage under Native AOT: a finished job must still be there after a restart.
       # SIGTERM, not SIGINT: a background job of a non-interactive shell ignores SIGINT.

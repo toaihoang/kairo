@@ -1,0 +1,42 @@
+#nullable enable
+const Kairo.Storage.Redis.RedisStorageOptions.DefaultPrefix = "kairo" -> string!
+Kairo.RedisKairoBuilderExtensions
+Kairo.Storage.Redis.RedisJobStorage
+Kairo.Storage.Redis.RedisJobStorage.AcquireAsync(Kairo.Storage.AcquireRequest! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.Redis.RedisJobStorage.CountJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobCount!>!>!
+Kairo.Storage.Redis.RedisJobStorage.CreateAsync(Kairo.Storage.JobRecord! job, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
+Kairo.Storage.Redis.RedisJobStorage.DeleteFinishedJobsAsync(Kairo.JobState state, System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.Redis.RedisJobStorage.Dispose() -> void
+Kairo.Storage.Redis.RedisJobStorage.GetAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.JobRecord?>!
+Kairo.Storage.Redis.RedisJobStorage.GetHistoryAsync(string! jobId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobHistoryEntry!>!>!
+Kairo.Storage.Redis.RedisJobStorage.GetLockOwnerAsync(string! name, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
+Kairo.Storage.Redis.RedisJobStorage.GetRecurringAsync(string! name, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.RecurringJobRecord?>!
+Kairo.Storage.Redis.RedisJobStorage.GetRecurringJobsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.RecurringJobRecord!>!>!
+Kairo.Storage.Redis.RedisJobStorage.GetServersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.ServerRecord!>!>!
+Kairo.Storage.Redis.RedisJobStorage.HeartbeatAsync(Kairo.Storage.ServerRecord! server, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.Redis.RedisJobStorage.ListJobsAsync(Kairo.Storage.JobQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>!>!
+Kairo.Storage.Redis.RedisJobStorage.RedisJobStorage(Kairo.Storage.Redis.RedisStorageOptions! options) -> void
+Kairo.Storage.Redis.RedisJobStorage.ReleaseLockAsync(string! name, string! owner, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.Redis.RedisJobStorage.RemoveDeadServersAsync(System.DateTimeOffset heartbeatBefore, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.DeadServerCleanup!>!
+Kairo.Storage.Redis.RedisJobStorage.RemoveServerAsync(string! serverId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.Redis.RedisJobStorage.RenewLeasesAsync(string! owner, System.Collections.Generic.IReadOnlyCollection<string!>! jobIds, System.DateTimeOffset leaseExpiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyCollection<string!>!>!
+Kairo.Storage.Redis.RedisJobStorage.RequeueAsync(string! jobId, System.DateTimeOffset now, string! reason, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.Redis.RedisJobStorage.SaveRecurringAsync(Kairo.Storage.RecurringJobRecord! record, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.Redis.RedisJobStorage.SetRecurringPausedAsync(string! name, bool isPaused, System.DateTimeOffset now, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.Redis.RedisJobStorage.TransitionAsync(Kairo.Storage.JobTransition! transition, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.Redis.RedisJobStorage.TryAcquireLockAsync(string! name, string! owner, System.DateTimeOffset now, System.DateTimeOffset expiresAt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.Redis.RedisJobStorage.TryAdvanceRecurringAsync(Kairo.Storage.RecurringAdvance! advance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.Redis.RedisStorageOptions
+Kairo.Storage.Redis.RedisStorageOptions.ConnectionString.get -> string?
+Kairo.Storage.Redis.RedisStorageOptions.ConnectionString.set -> void
+Kairo.Storage.Redis.RedisStorageOptions.Database.get -> int
+Kairo.Storage.Redis.RedisStorageOptions.Database.set -> void
+Kairo.Storage.Redis.RedisStorageOptions.Multiplexer.get -> StackExchange.Redis.IConnectionMultiplexer?
+Kairo.Storage.Redis.RedisStorageOptions.Multiplexer.set -> void
+Kairo.Storage.Redis.RedisStorageOptions.Prefix.get -> string!
+Kairo.Storage.Redis.RedisStorageOptions.Prefix.set -> void
+Kairo.Storage.Redis.RedisStorageOptions.RedisStorageOptions() -> void
+Kairo.Storage.Redis.RedisStorageOptions.UseNotifications.get -> bool
+Kairo.Storage.Redis.RedisStorageOptions.UseNotifications.set -> void
+static Kairo.RedisKairoBuilderExtensions.UseRedisStorage(this Kairo.KairoBuilder! builder, StackExchange.Redis.IConnectionMultiplexer! multiplexer, System.Action<Kairo.Storage.Redis.RedisStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
+static Kairo.RedisKairoBuilderExtensions.UseRedisStorage(this Kairo.KairoBuilder! builder, string! connectionString, System.Action<Kairo.Storage.Redis.RedisStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
