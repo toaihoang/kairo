@@ -2,7 +2,7 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
-> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a dashboard (phase 7), retention of finished jobs (phase 8), and managing jobs from code and the dashboard (phase 9).
+> Status: **early development**. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a dashboard (phase 7), retention of finished jobs (phase 8), managing jobs from code and the dashboard (phase 9), and SQL Server storage (phase 10).
 
 ## Quick start
 ```csharp
@@ -134,6 +134,22 @@ services.AddKairo(kairo => kairo
   await transaction.CommitAsync();   // the job exists only from here on
   ```
 
+## SQL Server storage
+```csharp
+services.AddKairo(kairo => kairo
+    .UseSqlServerStorage(connectionString, options => options.Schema = "kairo")
+    .AddKairoJobs());
+```
+
+- **SQL Server 2014 and later, and Azure SQL.** The T-SQL uses nothing newer than SQL Server 2014 (lists are passed as table-valued parameters, not with `STRING_SPLIT`). The tests run on SQL Server 2022.
+- **Tables are created on first use** in the `kairo` schema, from versioned scripts embedded in the package. `sp_getapplock` makes servers that start together wait for each other. For a DBA, `KairoSqlServer.GenerateMigrationScript("kairo")` returns the same scripts as one batch in one transaction; set `AutoMigrate = false` to use it.
+- **Workers take jobs with `UPDLOCK, READPAST`**, so many servers share one database and skip the rows that others are taking. These reads also use `READCOMMITTEDLOCK`, so they stay correct when the database has `READ_COMMITTED_SNAPSHOT` on (the Azure SQL default); the tests run with it on.
+- **Every row is found by a seek** (an index hint on the filtered indexes, then `FORCESEEK` on the primary key), because on SQL Server an update that scans the table locks every row it reads, and two of them deadlock. A transaction that is still chosen as a deadlock victim is run again, up to five times.
+- **Ids, queues and idempotency keys are case-sensitive**, as in the other storages: their columns use the `Latin1_General_100_BIN2` collation.
+- **No notifications.** SQL Server has nothing like PostgreSQL's `LISTEN/NOTIFY`, so other servers find new jobs on their next poll (`PollInterval`, 1 second); jobs created in a process still wake its own workers at once.
+- **Transactional enqueue** works as with PostgreSQL, with `KairoSqlServer.EnlistTransaction(sqlTransaction)`.
+- **Native AOT:** Kairo's own code is AOT-safe, but `Microsoft.Data.SqlClient` 8 still reports trim warnings (Azure authentication discovery and `System.Configuration`), so an AOT publish with warnings as errors fails. A Native AOT binary with SQL authentication does work. `Microsoft.Data.SqlClient` also needs ICU, so the app must not set `InvariantGlobalization`.
+
 ## Running several servers
 Servers that share one storage coordinate through it; there is nothing else to set up:
 
@@ -262,7 +278,7 @@ int runs = await host.AdvanceAsync(TimeSpan.FromMinutes(5));   // the job runs h
   - Jobs are owned through leases, so a crashed node's jobs are picked up again.
   - One leader schedules recurring jobs, so they are not duplicated.
 - **Reflection-free:** a source generator registers jobs and payload serializers, so apps can publish with Native AOT.
-- **Pluggable storage:** InMemory, PostgreSQL, SQL Server, Redis and JSON file.
+- **Pluggable storage:** InMemory, PostgreSQL and SQL Server are done; Redis and a JSON file storage are planned.
 - **Observable:** OpenTelemetry traces and metrics, health checks and an embedded dashboard.
 
 ## Repository layout

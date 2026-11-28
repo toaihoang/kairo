@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>SQL Server storage for Kairo: READPAST job fetching, transactional enqueue and versioned migrations. Works with SQL Server 2014 and later, and Azure SQL.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kairo.Core\Kairo.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Fixed resource names, so the migrator can find the scripts by prefix. -->
+    <EmbeddedResource Include="Migrations\*.sql" LogicalName="Kairo.Storage.SqlServer.Migrations.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kairo.Storage.SqlServer.Tests" />
+  </ItemGroup>
+
+</Project>
