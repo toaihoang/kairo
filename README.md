@@ -2,6 +2,8 @@
 
 Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *kairos*, "the right moment".
 
+**Documentation:** <https://toaihoang.github.io/kairo/>, with a guide, a page on [how it works](docs/articles/how-it-works.md) and the API reference. Build it locally with `dotnet tool restore` and `dotnet docfx docs/docfx.json --serve`.
+
 > Status: **preview**, preparing the first release, 0.1.0. Done: the core engine with in-memory storage (phase 1), the source generator with Native AOT support (phase 2), PostgreSQL storage (phase 3), multi-server coordination (phase 4), continuation jobs (phase 5), traces, metrics and health checks (phase 6), a dashboard (phase 7), retention of finished jobs (phase 8), managing jobs from code and the dashboard (phase 9), SQL Server storage (phase 10), API docs and NuGet packages (phase 11), JSON file storage (phase 12), and Redis storage (phase 13).
 
 ## Packages

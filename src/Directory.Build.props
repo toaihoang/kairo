@@ -37,11 +37,11 @@
     PublicAPI.Unshipped.txt (not released yet). Adding, changing or removing one without updating the files
     fails the build (RS0016, RS0017), so API changes are always deliberate and visible in reviews.
     The source generator is left out: it is loaded by the compiler, not called by apps.
+    The package adds both files as AdditionalFiles itself when they exist; listing them here too made
+    docfx report every file as a duplicate.
   -->
   <ItemGroup Condition="'$(IsRoslynComponent)' != 'true'">
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
-    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
-    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
   </ItemGroup>
 
 </Project>

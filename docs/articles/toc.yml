@@ -1,0 +1,24 @@
+- name: Getting started
+  href: getting-started.md
+- name: Jobs
+  href: jobs.md
+- name: Recurring jobs and calendars
+  href: recurring-jobs.md
+- name: Concurrency limits
+  href: concurrency-limits.md
+- name: Storage
+  href: storage.md
+- name: EF Core integration
+  href: entity-framework-core.md
+- name: Running several servers
+  href: multiple-servers.md
+- name: Observability and the dashboard
+  href: observability.md
+- name: Native AOT
+  href: native-aot.md
+- name: Testing
+  href: testing.md
+- name: How it works
+  href: how-it-works.md
+- name: Benchmarks
+  href: benchmarks.md
