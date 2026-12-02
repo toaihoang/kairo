@@ -65,6 +65,8 @@ internal static class RedisRecords
         AddField(fields, "continue_when", Number((int)job.ContinueWhen));
         AddField(fields, "trace_parent", job.TraceParent);
         AddField(fields, "trace_state", job.TraceState);
+        AddField(fields, "batch", job.BatchId);
+        AddField(fields, "parent_batch", job.ParentBatchId);
 
         AddCountedFields(arguments, fields);
     }
@@ -100,6 +102,23 @@ internal static class RedisRecords
             ContinueWhen = (ContinueWhen)int.Parse(fields.GetValueOrDefault("continue_when") ?? "0", CultureInfo.InvariantCulture),
             TraceParent = fields.GetValueOrDefault("trace_parent"),
             TraceState = fields.GetValueOrDefault("trace_state"),
+            BatchId = fields.GetValueOrDefault("batch"),
+            ParentBatchId = fields.GetValueOrDefault("parent_batch"),
+        };
+    }
+
+    /// <summary>A batch from its hash fields, as "field, value, field, value, ...".</summary>
+    public static BatchRecord ReadBatch(RedisValue[] flat)
+    {
+        Dictionary<string, string> fields = ToDictionary(flat);
+        return new BatchRecord
+        {
+            Id = fields["id"],
+            CreatedAt = FromMicroseconds(fields["created"]),
+            JobCount = int.Parse(fields["job_count"], CultureInfo.InvariantCulture),
+            SucceededCount = int.Parse(fields["succeeded"], CultureInfo.InvariantCulture),
+            FailedCount = int.Parse(fields["failed"], CultureInfo.InvariantCulture),
+            CompletedAt = NullableTime(fields, "completed"),
         };
     }
 

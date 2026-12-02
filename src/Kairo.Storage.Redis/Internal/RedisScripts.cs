@@ -14,6 +14,8 @@ namespace Kairo.Storage.Redis.Internal;
 /// awaiting:{parent}, finished:{state} (by completion), state:{state}, queue:{queue}, children:{parent} and
 /// all (by creation), counts (a hash of "queue\nstate" to a count), recurring:{name} with the set
 /// recurring, lock:{name}, servers with servers:heartbeat, and the pub/sub channel enqueued.
+/// Batches: batch:{id} (a hash), batches (by creation), batches:completed (by completion),
+/// batch-jobs:{id} (the batch's jobs, by creation) and awaiting-batch:{id} (its awaiting continuations).
 /// </para>
 /// <para>
 /// Times are microseconds since 1970: Lua numbers are doubles, and these values stay below 2^53, so they
@@ -65,6 +67,12 @@ internal static class RedisScripts
             if #removes > 0 then redis.call('HDEL', key, unpack(removes)) end
         end
 
+        -- The set of the awaiting continuations of a continuation's parent: a job or a batch.
+        local function awaiting_key(job)
+            if job.parent_batch then return P .. 'awaiting-batch:' .. job.parent_batch end
+            return P .. 'awaiting:' .. job.parent
+        end
+
         -- Moves a job between the indexes of its old state (nil for a new job) and its new state.
         local function reindex(id, old, new)
             local new_state = tonumber(new.state)
@@ -76,7 +84,7 @@ internal static class RedisScripts
                     redis.call('ZREM', P .. 'processing:' .. old.queue, id)
                     if old.lease_owner then redis.call('SREM', P .. 'owner:' .. old.lease_owner, id) end
                 end
-                if old_state == 6 then redis.call('SREM', P .. 'awaiting:' .. old.parent, id) end
+                if old_state == 6 then redis.call('SREM', awaiting_key(old), id) end
                 if is_terminal(old_state) then redis.call('ZREM', P .. 'finished:' .. old_state, id) end
                 if old_state ~= new_state then redis.call('ZREM', P .. 'state:' .. old_state, id) end
                 local field = old.queue .. '\n' .. old_state
@@ -88,7 +96,7 @@ internal static class RedisScripts
                 redis.call('ZADD', P .. 'processing:' .. new.queue, new.lease_expires, id)
                 redis.call('SADD', P .. 'owner:' .. new.lease_owner, id)
             end
-            if new_state == 6 then redis.call('SADD', P .. 'awaiting:' .. new.parent, id) end
+            if new_state == 6 then redis.call('SADD', awaiting_key(new), id) end
             if is_terminal(new_state) then redis.call('ZADD', P .. 'finished:' .. new_state, new.completed, id) end
             if old_state ~= new_state then redis.call('ZADD', P .. 'state:' .. new_state, new.created, id) end
             redis.call('HINCRBY', P .. 'counts', new.queue .. '\n' .. new_state, 1)
@@ -159,6 +167,69 @@ internal static class RedisScripts
             end
         end
 
+        -- The fields of a batch as a table, or nil when the batch does not exist.
+        local function load_batch(id)
+            local raw = redis.call('HGETALL', P .. 'batch:' .. id)
+            if #raw == 0 then return nil end
+            local batch = {}
+            for i = 1, #raw, 2 do batch[raw[i]] = raw[i + 1] end
+            return batch
+        end
+
+        -- As BatchRules: a completed batch stands for a parent that succeeded (3) when no job failed, else for
+        -- one that was dead-lettered (4); the reasons use BatchRules.DescribeOutcome's words.
+        local function batch_outcome(batch)
+            if tonumber(batch.failed) == 0 then return 3 end
+            return 4
+        end
+
+        local function batch_description(batch)
+            if tonumber(batch.failed) == 0 then return 'succeeded' end
+            return 'finished with ' .. batch.failed .. ' of ' .. batch.job_count .. ' jobs failed'
+        end
+
+        -- Decides a continuation of a completed batch: the new state and the history reason.
+        local function resolve_for_batch(continue_when, batch)
+            if runs(continue_when, batch_outcome(batch)) then
+                return '1', 'Batch ' .. batch.id .. ' ' .. batch_description(batch) .. '.'
+            end
+            return '5', 'Cancelled: batch ' .. batch.id .. ' ' .. batch_description(batch) .. '.'
+        end
+
+        -- Counts a finished job of a batch (BatchRules.RecordFinishedJob). When it completes the batch, enqueues or
+        -- cancels the batch's continuations; a cancelled one resolves its own continuations in turn.
+        local function count_finished_batch_job(batch_id, job_state, now)
+            local batch = load_batch(batch_id)
+            if not batch or batch.completed then return end
+            local key = P .. 'batch:' .. batch_id
+            if job_state == 3 then
+                batch.succeeded = tostring(redis.call('HINCRBY', key, 'succeeded', 1))
+            else
+                batch.failed = tostring(redis.call('HINCRBY', key, 'failed', 1))
+            end
+            if tonumber(batch.succeeded) + tonumber(batch.failed) < tonumber(batch.job_count) then return end
+
+            redis.call('HSET', key, 'completed', now)
+            redis.call('ZADD', P .. 'batches:completed', now, batch_id)
+            local awaiting = P .. 'awaiting-batch:' .. batch_id
+            local children = redis.call('SMEMBERS', awaiting)
+            table.sort(children)
+            for _, child_id in ipairs(children) do
+                local old = load(child_id)
+                if old and tonumber(old.state) == 6 then
+                    local new = copy(old)
+                    local state, reason = resolve_for_batch(tonumber(old.continue_when or '0'), batch)
+                    new.state = state
+                    if state == '1' then new.due = now else new.completed = now end
+                    save(child_id, new)
+                    reindex(child_id, old, new)
+                    history(child_id, now, tonumber(state), nil, reason)
+                    if state == '5' then resolve_continuations(child_id, 5, now) end
+                end
+            end
+            redis.call('DEL', awaiting)
+        end
+
         -- Reads "count, field, value, field, value, ..." from ARGV at position, into a table.
         local function read_fields(position)
             local count = tonumber(ARGV[position])
@@ -179,7 +250,16 @@ internal static class RedisScripts
             if redis.call('EXISTS', P .. 'job:' .. job.id) == 1 then return redis.error_reply('KAIRO_DUPLICATE_ID') end
 
             local reason = nil
-            if tonumber(job.state) == 6 then
+            if tonumber(job.state) == 6 and job.parent_batch then
+                local batch = load_batch(job.parent_batch)
+                if not batch then return redis.error_reply('KAIRO_BATCH_NOT_FOUND') end
+                if batch.completed then
+                    local state
+                    state, reason = resolve_for_batch(tonumber(job.continue_when or '0'), batch)
+                    job.state = state
+                    if state == '1' then job.due = job.created else job.completed = job.created end
+                end
+            elseif tonumber(job.state) == 6 then
                 local parent = load(job.parent)
                 if not parent then return redis.error_reply('KAIRO_PARENT_NOT_FOUND') end
                 local parent_state = tonumber(parent.state)
@@ -201,6 +281,7 @@ internal static class RedisScripts
             redis.call('ZADD', P .. 'all', job.created, job.id)
             redis.call('ZADD', P .. 'queue:' .. job.queue, job.created, job.id)
             if job.parent then redis.call('ZADD', P .. 'children:' .. job.parent, job.created, job.id) end
+            if job.batch then redis.call('ZADD', P .. 'batch-jobs:' .. job.batch, job.created, job.id) end
             if job.idem then redis.call('SET', P .. 'idem:' .. job.idem, job.id) end
             history(job.id, job.created, tonumber(job.state), nil, reason)
             return job.id
@@ -316,7 +397,10 @@ internal static class RedisScripts
         reindex(id, old, new)
         history(id, now, tonumber(new_state), owner, ARGV[12], error_type, error_message, error_details)
 
-        if is_terminal(tonumber(new_state)) then resolve_continuations(id, tonumber(new_state), now) end
+        if is_terminal(tonumber(new_state)) then
+            resolve_continuations(id, tonumber(new_state), now)
+            if new.batch then count_finished_batch_job(new.batch, tonumber(new_state), now) end
+        end
         return 1
         """;
 
@@ -423,15 +507,19 @@ internal static class RedisScripts
         """;
 
     /// <summary>
-    /// ARGV[5..]: state ("" for any), queue ("" for any), parent ("" for any), offset, limit. Returns the ids of
-    /// one page of matching jobs, newest first (by creation, then by id, both descending).
+    /// ARGV[5..]: state ("" for any), queue ("" for any), parent ("" for any), batch ("" for any), offset, limit.
+    /// Returns the ids of one page of matching jobs, newest first (by creation, then by id, both descending).
     /// </summary>
     public const string ListJobs = Library + """
-        local state, queue, parent, offset, limit = ARGV[5], ARGV[6], ARGV[7], tonumber(ARGV[8]), tonumber(ARGV[9])
+        local state, queue, parent, batch_id = ARGV[5], ARGV[6], ARGV[7], ARGV[8]
+        local offset, limit = tonumber(ARGV[9]), tonumber(ARGV[10])
 
         -- The narrowest index; the other filters are checked on each job.
-        local index, check_state, check_queue = P .. 'all', state ~= '', queue ~= ''
-        if parent ~= '' then
+        local index, check_state, check_queue, check_parent = P .. 'all', state ~= '', queue ~= '', false
+        if batch_id ~= '' then
+            index = P .. 'batch-jobs:' .. batch_id
+            check_parent = parent ~= ''
+        elseif parent ~= '' then
             index = P .. 'children:' .. parent
         elseif state ~= '' then
             index = P .. 'state:' .. state
@@ -447,10 +535,11 @@ internal static class RedisScripts
             if #ids == 0 then break end
             for _, id in ipairs(ids) do
                 local matches = true
-                if check_state or check_queue then
-                    local job = redis.call('HMGET', P .. 'job:' .. id, 'state', 'queue')
+                if check_state or check_queue or check_parent then
+                    local job = redis.call('HMGET', P .. 'job:' .. id, 'state', 'queue', 'parent')
                     if check_state and job[1] ~= state then matches = false end
                     if check_queue and job[2] ~= queue then matches = false end
+                    if check_parent and job[3] ~= parent then matches = false end
                 end
                 if matches then
                     if skipped < offset then
@@ -480,6 +569,7 @@ internal static class RedisScripts
                 redis.call('ZREM', P .. 'all', id)
                 redis.call('ZREM', P .. 'queue:' .. job.queue, id)
                 if job.parent then redis.call('ZREM', P .. 'children:' .. job.parent, id) end
+                if job.batch then redis.call('ZREM', P .. 'batch-jobs:' .. job.batch, id) end
                 local field = job.queue .. '\n' .. state
                 if redis.call('HINCRBY', P .. 'counts', field, -1) <= 0 then redis.call('HDEL', P .. 'counts', field) end
                 if job.idem and redis.call('GET', P .. 'idem:' .. job.idem) == id then redis.call('DEL', P .. 'idem:' .. job.idem) end
@@ -502,7 +592,52 @@ internal static class RedisScripts
         save(id, new)
         reindex(id, old, new)
         history(id, now, 1, nil, reason)
+
+        -- A job of a batch that has not completed is uncounted (BatchRules.RecordRequeuedJob).
+        if old.batch then
+            local batch = load_batch(old.batch)
+            if batch and not batch.completed then redis.call('HINCRBY', P .. 'batch:' .. old.batch, 'failed', -1) end
+        end
         return 1
+        """;
+
+    /// <summary>
+    /// ARGV[5..]: batch id, created, job count, then the number of jobs and each job's fields. Every check runs
+    /// before the first write, so a failure stores nothing. Returns 1.
+    /// </summary>
+    public const string CreateBatch = Library + """
+        local batch_id, created, job_count = ARGV[5], ARGV[6], ARGV[7]
+        if redis.call('EXISTS', P .. 'batch:' .. batch_id) == 1 then return redis.error_reply('KAIRO_DUPLICATE_BATCH') end
+
+        local jobs = {}
+        local position = 9
+        for i = 1, tonumber(ARGV[8]) do
+            local job
+            job, position = read_fields(position)
+            if redis.call('EXISTS', P .. 'job:' .. job.id) == 1 then return redis.error_reply('KAIRO_DUPLICATE_ID') end
+            table.insert(jobs, job)
+        end
+
+        redis.call('HSET', P .. 'batch:' .. batch_id, 'id', batch_id, 'created', created, 'job_count', job_count,
+            'succeeded', '0', 'failed', '0')
+        redis.call('ZADD', P .. 'batches', created, batch_id)
+        for _, job in ipairs(jobs) do create(job) end
+        return 1
+        """;
+
+    /// <summary>
+    /// ARGV[5..]: completed before, max count. Deletes the oldest completed batches before that time, and returns
+    /// how many it deleted. Their jobs, and the index of the jobs of each batch, are kept.
+    /// </summary>
+    public const string DeleteFinishedBatches = Library + """
+        local before, max = ARGV[5], tonumber(ARGV[6])
+        local ids = redis.call('ZRANGEBYSCORE', P .. 'batches:completed', '-inf', '(' .. before, 'LIMIT', 0, max)
+        for _, id in ipairs(ids) do
+            redis.call('DEL', P .. 'batch:' .. id)
+            redis.call('ZREM', P .. 'batches', id)
+            redis.call('ZREM', P .. 'batches:completed', id)
+        end
+        return #ids
         """;
 
     /// <summary>ARGV[5..]: name, paused ("1" or "0"), now. Returns 1, or 0 when the recurring job is missing.</summary>

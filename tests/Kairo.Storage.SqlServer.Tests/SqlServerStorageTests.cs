@@ -118,6 +118,40 @@ public class SqlServerStorageTests
         Assert.Equal(commit, await storage.GetAsync("job", CancellationToken.None) is not null);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnlistedTransaction_KeepsTheBatch_OnlyWhenItCommits(bool commit)
+    {
+        using SqlServerJobStorage storage = _fixture.CreateStorage();
+        await storage.EnsureSchemaAsync(CancellationToken.None);
+        await using SqlConnection connection = new SqlConnection(_fixture.ConnectionString);
+        await connection.OpenAsync();
+        BatchRecord batch = new BatchRecord { Id = "batch", CreatedAt = DateTimeOffset.UtcNow, JobCount = 2 };
+        JobRecord[] jobs = new[] { NewJob("first") with { BatchId = "batch" }, NewJob("second") with { BatchId = "batch" } };
+
+        await using (SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync())
+        {
+            using (KairoSqlServer.EnlistTransaction(transaction))
+            {
+                await storage.CreateBatchAsync(batch, jobs, CancellationToken.None);
+            }
+
+            if (commit)
+            {
+                await transaction.CommitAsync();
+            }
+            else
+            {
+                await transaction.RollbackAsync();
+            }
+        }
+
+        Assert.Equal(commit, await storage.GetBatchAsync("batch", CancellationToken.None) is not null);
+        Assert.Equal(commit, await storage.GetAsync("first", CancellationToken.None) is not null);
+        Assert.Equal(commit, await storage.GetAsync("second", CancellationToken.None) is not null);
+    }
+
     [Fact]
     public async Task JobClient_RunsJobsThroughSqlServer_WithRetries()
     {
@@ -249,6 +283,25 @@ public class SqlServerStorageTests
         await Assert.ThrowsAsync<SqlException>(() => ExecuteAsync(script));
 
         Assert.Equal(AllVersions(), await QueryVersionsAsync(schema));
+    }
+
+    [Fact]
+    public async Task GeneratedScript_UpgradesTheSchemaOfAnOlderVersion_WithItsJobs()
+    {
+        string schema = SqlServerFixture.NewSchemaName();
+        int olderVersion = SqlServerMigrator.LatestVersion - 1;
+        await ExecuteAsync(SqlServerMigrator.GenerateScript(schema, fromVersion: 0, inTransaction: true, toVersion: olderVersion));
+        await ExecuteAsync($"insert into [{schema}].[jobs] (id, name, queue, state, created_at, due_at, attempt, max_attempts) values (N'old', N'test-job', N'default', 1, sysdatetimeoffset(), sysdatetimeoffset(), 0, 3);");
+
+        // What a DBA does to upgrade: the script from the version the schema has.
+        await ExecuteAsync(KairoSqlServer.GenerateMigrationScript(schema, olderVersion));
+
+        Assert.Equal(AllVersions(), await QueryVersionsAsync(schema));
+        using SqlServerJobStorage storage = CreateStorageWithoutAutoMigrate(schema);
+        Assert.NotNull(await storage.GetAsync("old", CancellationToken.None));
+        BatchRecord batch = new BatchRecord { Id = "batch", CreatedAt = DateTimeOffset.UtcNow, JobCount = 1 };
+        await storage.CreateBatchAsync(batch, new[] { NewJob("new") with { BatchId = "batch" } }, CancellationToken.None);
+        Assert.Equal("batch", (await storage.GetAsync("new", CancellationToken.None))!.BatchId);
     }
 
     private static List<int> AllVersions()

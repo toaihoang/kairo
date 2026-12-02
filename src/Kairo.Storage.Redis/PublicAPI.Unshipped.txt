@@ -40,3 +40,7 @@ Kairo.Storage.Redis.RedisStorageOptions.UseNotifications.get -> bool
 Kairo.Storage.Redis.RedisStorageOptions.UseNotifications.set -> void
 static Kairo.RedisKairoBuilderExtensions.UseRedisStorage(this Kairo.KairoBuilder! builder, StackExchange.Redis.IConnectionMultiplexer! multiplexer, System.Action<Kairo.Storage.Redis.RedisStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
 static Kairo.RedisKairoBuilderExtensions.UseRedisStorage(this Kairo.KairoBuilder! builder, string! connectionString, System.Action<Kairo.Storage.Redis.RedisStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
+Kairo.Storage.Redis.RedisJobStorage.CreateBatchAsync(Kairo.Storage.BatchRecord! batch, System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.Redis.RedisJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.Redis.RedisJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
+Kairo.Storage.Redis.RedisJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!

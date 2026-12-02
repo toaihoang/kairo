@@ -18,6 +18,9 @@ public sealed record JobQuery
     /// <summary>Only the continuations of this job.</summary>
     public string? ParentJobId { get; init; }
 
+    /// <summary>Only the jobs of this batch, without its continuations.</summary>
+    public string? BatchId { get; init; }
+
     /// <summary>The number of matching jobs to skip.</summary>
     public int Offset { get; init; }
 

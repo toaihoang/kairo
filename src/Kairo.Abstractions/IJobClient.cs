@@ -45,6 +45,31 @@ public interface IJobClient
         where TJob : IJob<TPayload>;
 
     /// <summary>
+    /// Creates a batch: the jobs that <paramref name="addJobs"/> adds are stored together, all or none, and the batch
+    /// finishes when every one of them has finished. Returns the batch id, for
+    /// <see cref="ContinueBatchWithAsync{TJob}"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="addJobs"/> adds no job, more than 1,000 jobs, or a job with an idempotency key.
+    /// </exception>
+    Task<string> StartBatchAsync(Action<IBatchBuilder> addJobs, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Creates a continuation of a batch: a job that waits until every job of the batch <paramref name="batchId"/>
+    /// has finished. <see cref="ContinueWhen.Succeeded"/> runs it when all of them succeeded,
+    /// <see cref="ContinueWhen.DeadLettered"/> when at least one did not, and <see cref="ContinueWhen.Finished"/>
+    /// always; otherwise it is cancelled. When the batch has already finished, this is decided at once.
+    /// </summary>
+    /// <exception cref="ArgumentException">No batch with id <paramref name="batchId"/> exists.</exception>
+    Task<string> ContinueBatchWithAsync<TJob>(string batchId, ContinueWhen continueWhen = ContinueWhen.Succeeded, EnqueueOptions? options = null, CancellationToken cancellationToken = default)
+        where TJob : IJob;
+
+    /// <summary>Creates a continuation of a batch with a payload; see <see cref="ContinueBatchWithAsync{TJob}"/>.</summary>
+    /// <exception cref="ArgumentException">No batch with id <paramref name="batchId"/> exists.</exception>
+    Task<string> ContinueBatchWithAsync<TJob, TPayload>(string batchId, TPayload payload, ContinueWhen continueWhen = ContinueWhen.Succeeded, EnqueueOptions? options = null, CancellationToken cancellationToken = default)
+        where TJob : IJob<TPayload>;
+
+    /// <summary>
     /// Runs a dead-lettered or cancelled job again, from its first attempt. <paramref name="reason"/> goes into
     /// the job's history, for example who requeued it. Returns false when the job does not exist or is in another
     /// state. Continuations that the job already resolved are not run again.

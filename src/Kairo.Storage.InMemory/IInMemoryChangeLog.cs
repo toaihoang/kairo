@@ -22,6 +22,11 @@ internal interface IInMemoryChangeLog
     void ServerChanged(ServerRecord server);
 
     void ServerRemoved(string serverId);
+
+    void BatchChanged(BatchRecord batch);
+
+    /// <summary>A completed batch was deleted; its jobs are kept.</summary>
+    void BatchDeleted(string batchId);
 }
 
 /// <summary>A lock taken with <see cref="IJobStorage.TryAcquireLockAsync"/>.</summary>
@@ -33,4 +38,5 @@ internal sealed record InMemorySnapshot(
     IReadOnlyDictionary<string, IReadOnlyList<JobHistoryEntry>> History,
     IReadOnlyList<RecurringJobRecord> RecurringJobs,
     IReadOnlyList<LockSnapshot> Locks,
-    IReadOnlyList<ServerRecord> Servers);
+    IReadOnlyList<ServerRecord> Servers,
+    IReadOnlyList<BatchRecord> Batches);

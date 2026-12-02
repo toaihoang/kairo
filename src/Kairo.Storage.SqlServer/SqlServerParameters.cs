@@ -15,6 +15,25 @@ internal static class SqlServerParameters
 
     private static readonly SqlMetaData[] s_stringListColumns = new SqlMetaData[] { new SqlMetaData("value", SqlDbType.NVarChar, 450) };
 
+    // The columns of {schema}.batch_job_list, in order (see the migration 0003).
+    private static readonly SqlMetaData[] s_batchJobColumns = new SqlMetaData[]
+    {
+        new SqlMetaData("id", SqlDbType.NVarChar, 64),
+        new SqlMetaData("name", SqlDbType.NVarChar, 200),
+        new SqlMetaData("queue", SqlDbType.NVarChar, 100),
+        new SqlMetaData("payload", SqlDbType.NVarChar, -1),
+        new SqlMetaData("state", SqlDbType.SmallInt),
+        new SqlMetaData("created_at", SqlDbType.DateTimeOffset, 0, 7),
+        new SqlMetaData("due_at", SqlDbType.DateTimeOffset, 0, 7),
+        new SqlMetaData("attempt", SqlDbType.Int),
+        new SqlMetaData("max_attempts", SqlDbType.Int),
+        new SqlMetaData("recurring_job_name", SqlDbType.NVarChar, 200),
+        new SqlMetaData("completed_at", SqlDbType.DateTimeOffset, 0, 7),
+        new SqlMetaData("continue_when", SqlDbType.SmallInt),
+        new SqlMetaData("trace_parent", SqlDbType.NVarChar, -1),
+        new SqlMetaData("trace_state", SqlDbType.NVarChar, -1),
+    };
+
     /// <summary>A short text: an id, a name, a queue or a key.</summary>
     public static void AddText(SqlCommand command, string name, string? value)
     {
@@ -75,6 +94,60 @@ internal static class SqlServerParameters
         }
 
         command.Parameters.Add(parameter);
+    }
+
+    /// <summary>The jobs of a new batch as a table-valued parameter of the type {schema}.batch_job_list.</summary>
+    public static void AddBatchJobs(SqlCommand command, string name, string schema, IReadOnlyList<JobRecord> jobs)
+    {
+        List<SqlDataRecord> rows = new List<SqlDataRecord>();
+        foreach (JobRecord job in jobs)
+        {
+            SqlDataRecord row = new SqlDataRecord(s_batchJobColumns);
+            row.SetString(0, job.Id);
+            row.SetString(1, job.Name);
+            row.SetString(2, job.Queue);
+            SetNullableString(row, 3, job.Payload);
+            row.SetInt16(4, (short)job.State);
+            row.SetDateTimeOffset(5, job.CreatedAt.ToUniversalTime());
+            row.SetDateTimeOffset(6, job.DueAt.ToUniversalTime());
+            row.SetInt32(7, job.Attempt);
+            row.SetInt32(8, job.MaxAttempts);
+            SetNullableString(row, 9, job.RecurringJobName);
+            SetNullableTime(row, 10, job.CompletedAt);
+            row.SetInt16(11, (short)job.ContinueWhen);
+            SetNullableString(row, 12, job.TraceParent);
+            SetNullableString(row, 13, job.TraceState);
+            rows.Add(row);
+        }
+
+        SqlParameter parameter = new SqlParameter("@" + name, SqlDbType.Structured);
+        parameter.TypeName = "[" + schema + "].[batch_job_list]";
+        parameter.Value = rows;
+        command.Parameters.Add(parameter);
+    }
+
+    private static void SetNullableString(SqlDataRecord row, int ordinal, string? value)
+    {
+        if (value is null)
+        {
+            row.SetDBNull(ordinal);
+        }
+        else
+        {
+            row.SetString(ordinal, value);
+        }
+    }
+
+    private static void SetNullableTime(SqlDataRecord row, int ordinal, DateTimeOffset? value)
+    {
+        if (value.HasValue)
+        {
+            row.SetDateTimeOffset(ordinal, value.Value.ToUniversalTime());
+        }
+        else
+        {
+            row.SetDBNull(ordinal);
+        }
     }
 
     /// <summary>

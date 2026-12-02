@@ -65,3 +65,24 @@ static Kairo.Storage.Testing.JobStorageConformanceTests.Request(string! owner, i
 static Kairo.Storage.Testing.JobStorageConformanceTests.Succeeded(string! jobId, string! owner, System.DateTimeOffset now) -> Kairo.Storage.JobTransition!
 static readonly Kairo.Storage.Testing.JobStorageConformanceTests.Lease -> System.TimeSpan
 static readonly Kairo.Storage.Testing.JobStorageConformanceTests.Now -> System.DateTimeOffset
+Kairo.Storage.Testing.JobStorageConformanceTests.BatchContinuation_OfACompletedBatch_IsResolvedWhenItIsCreated() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.BatchContinuation_OfAMissingBatch_Throws_AndStoresNothing() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.BatchContinuation_WaitsForTheWholeBatch_AndFollowsItsCondition(Kairo.ContinueWhen continueWhen, Kairo.JobState lastJobOutcome, Kairo.JobState expected) -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.BatchJob_ThatIsOnlyRetried_IsNotCounted() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.BatchJobs_AreCounted_AndTheLastOneCompletesTheBatch() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.BatchJobs_FinishingAtOnce_AreEachCountedOnce_AndContinuationsAreNeverLeftAwaiting() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.CancelledBatchContinuation_ResolvesItsOwnContinuations() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.CreateBatch_StoresTheBatchAndEveryJob() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.CreateBatch_ThatBreaksTheRules_Throws_AndStoresNothing() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.CreateBatch_WithAJobIdThatExists_Throws_AndStoresNothing() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Create_AwaitingWithBothAParentJobAndAParentBatch_Throws() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Create_OfAJobWithABatchId_Throws() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.DeleteFinishedBatches_DeletesTheOldestCompletedBatchesBeforeTheCutoff_AndKeepsTheirJobs() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.GetBatch_UnknownBatch_ReturnsNull() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.ListBatches_ReturnsTheNewestFirst_OnePageAtATime() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Requeue_AfterTheBatchCompleted_DoesNotChangeTheBatch() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.Requeue_OfAFailedBatchJob_UncountsIt_SoTheBatchWaitsForItsNewRun() -> System.Threading.Tasks.Task!
+static Kairo.Storage.Testing.JobStorageConformanceTests.BatchJob(string! id, string! batchId) -> Kairo.Storage.JobRecord!
+static Kairo.Storage.Testing.JobStorageConformanceTests.GetRequiredBatchAsync(Kairo.Storage.IJobStorage! storage, string! batchId) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord!>!
+static Kairo.Storage.Testing.JobStorageConformanceTests.NewBatch(string! id, int jobCount) -> Kairo.Storage.BatchRecord!
+static Kairo.Storage.Testing.JobStorageConformanceTests.NewBatchContinuation(string! id, string! batchId, Kairo.ContinueWhen continueWhen) -> Kairo.Storage.JobRecord!

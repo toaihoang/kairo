@@ -29,6 +29,12 @@ public sealed class JobContext
     /// <summary>For a continuation, the job it continued after; otherwise <see langword="null"/>.</summary>
     public string? ParentJobId { get; init; }
 
+    /// <summary>The batch this job belongs to (see <see cref="IJobClient.StartBatchAsync"/>), or <see langword="null"/>.</summary>
+    public string? BatchId { get; init; }
+
+    /// <summary>For a continuation of a batch, the batch it continued after; otherwise <see langword="null"/>.</summary>
+    public string? ParentBatchId { get; init; }
+
     /// <summary>True when a failure of this attempt will not be retried.</summary>
     public bool IsLastAttempt => Attempt >= MaxAttempts;
 }

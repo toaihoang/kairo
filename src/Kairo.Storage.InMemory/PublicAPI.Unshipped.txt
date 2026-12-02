@@ -26,3 +26,7 @@ Kairo.Storage.InMemory.InMemoryJobStorage.TryAcquireLockAsync(string! name, stri
 Kairo.Storage.InMemory.InMemoryJobStorage.TryAdvanceRecurringAsync(Kairo.Storage.RecurringAdvance! advance, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 static Kairo.InMemoryKairoBuilderExtensions.UseInMemoryStorage(this Kairo.KairoBuilder! builder) -> Kairo.KairoBuilder!
 static Kairo.InMemoryKairoBuilderExtensions.UseInMemoryStorage(this Kairo.KairoBuilder! builder, Kairo.Storage.InMemory.InMemoryJobStorage! storage) -> Kairo.KairoBuilder!
+Kairo.Storage.InMemory.InMemoryJobStorage.CreateBatchAsync(Kairo.Storage.BatchRecord! batch, System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.InMemory.InMemoryJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.InMemory.InMemoryJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
+Kairo.Storage.InMemory.InMemoryJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!

@@ -21,6 +21,7 @@ public static class ChaosWorker
     public const string ApplicationName = "kairo-chaos";
     public const string JobQueue = "chaos";
     public const string TickQueue = "ticks";
+    public const string BatchQueue = "batches";
     public const string TickJobName = "tick";
 
     public static async Task RunAsync()
@@ -51,6 +52,8 @@ public static class ChaosWorker
         kairo
             .UseStorage(services => storage)
             .AddJob<ChaosJob, int>(configure: options => options.Queue = JobQueue)
+            .AddJob<BatchMemberJob>(configure: options => options.Queue = BatchQueue)
+            .AddJob<BatchDoneJob, int>(configure: options => options.Queue = BatchQueue)
             .AddRecurringJob<TickJob>(TickJobName, schedule => schedule
                 .Cron("* * * * * *")
                 .OnQueue(TickQueue)
@@ -61,6 +64,7 @@ public static class ChaosWorker
                 options.Queues.Clear();
                 options.Queues[JobQueue] = new QueueOptions { WorkerCount = 8 };
                 options.Queues[TickQueue] = new QueueOptions { WorkerCount = 2 };
+                options.Queues[BatchQueue] = new QueueOptions { WorkerCount = 4 };
                 options.PollInterval = TimeSpan.FromMilliseconds(200);
                 options.RecurringPollInterval = TimeSpan.FromSeconds(1);
                 options.HeartbeatInterval = TimeSpan.FromSeconds(1);
@@ -100,6 +104,33 @@ public sealed class ChaosJob : IJob<int>
         int milliseconds = Random.Shared.Next(20, 300);
         await Task.Delay(milliseconds, cancellationToken);
         _log.WriteJobRun(payload, context);
+    }
+}
+
+/// <summary>A job of a batch: takes a little time, so that servers die while batches run. The storage counts it.</summary>
+public sealed class BatchMemberJob : IJob
+{
+    public Task ExecuteAsync(JobContext context, CancellationToken cancellationToken)
+    {
+        int milliseconds = Random.Shared.Next(20, 300);
+        return Task.Delay(milliseconds, cancellationToken);
+    }
+}
+
+/// <summary>The continuation of a batch: records which batch (by its number) completed.</summary>
+public sealed class BatchDoneJob : IJob<int>
+{
+    private readonly RunLog _log;
+
+    public BatchDoneJob(RunLog log)
+    {
+        _log = log;
+    }
+
+    public Task ExecuteAsync(int payload, JobContext context, CancellationToken cancellationToken)
+    {
+        _log.WriteBatchDoneRun(payload, context);
+        return Task.CompletedTask;
     }
 }
 

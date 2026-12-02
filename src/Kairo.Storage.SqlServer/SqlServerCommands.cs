@@ -26,8 +26,10 @@ internal sealed class SqlServerCommands
         id, name, queue, payload, state, created_at, due_at, attempt, max_attempts,
         idempotency_key, recurring_job_name, lease_owner, lease_expires_at, completed_at,
         last_error_type, last_error_message, last_error_details, parent_job_id, continue_when,
-        trace_parent, trace_state
+        trace_parent, trace_state, batch_id, parent_batch_id
         """;
+
+    private const string BatchColumns = "id, created_at, job_count, succeeded_count, failed_count, completed_at";
 
     private const string RecurringJobColumns = """
         name, job_name, cron, time_zone_id, queue, payload, misfire, prevent_overlap,
@@ -68,7 +70,7 @@ internal sealed class SqlServerCommands
                 insert into {s}.jobs ({JobColumns})
                 values (@id, @name, @queue, @payload, @state, @created_at, @due_at, @attempt, @max_attempts,
                         @idempotency_key, @recurring_job_name, null, null, @completed_at, null, null, null,
-                        @parent_job_id, @continue_when, @trace_parent, @trace_state);
+                        @parent_job_id, @continue_when, @trace_parent, @trace_state, @batch_id, @parent_batch_id);
 
                 insert into {s}.job_history (job_id, at, state, reason)
                 values (@id, @created_at, @state, @reason);
@@ -83,6 +85,98 @@ internal sealed class SqlServerCommands
         // Locks the parent of a new continuation until the transaction ends. The parent's transition waits for
         // this lock, so it sees the continuation once it is committed.
         LockParentJob = $"select state from {s}.jobs with (updlock, holdlock, rowlock) where id = @id";
+
+        // The same for a continuation of a batch: the update that completes the batch waits for this lock.
+        LockParentBatch = $"select {BatchColumns} from {s}.batches with (updlock, holdlock, rowlock) where id = @id";
+
+        // The batch and its jobs, with the jobs' first history entries through OUTPUT ... INTO. TRY/CATCH with
+        // THROW stops at the first error (an id that exists), as in CreateJob.
+        CreateBatch = $"""
+            set nocount on;
+            begin try
+                insert into {s}.batches ({BatchColumns})
+                values (@id, @created_at, @job_count, 0, 0, null);
+
+                insert into {s}.jobs ({JobColumns})
+                output inserted.id, inserted.created_at, inserted.state into {s}.job_history (job_id, at, state)
+                select id, name, queue, payload, state, created_at, due_at, attempt, max_attempts,
+                       null, recurring_job_name, null, null, completed_at, null, null, null,
+                       null, continue_when, trace_parent, trace_state, @id, null
+                from @jobs;
+            end try
+            begin catch
+                throw;
+            end catch
+            """;
+
+        GetBatch = $"select {BatchColumns} from {s}.batches where id = @id";
+
+        ListBatches = $"""
+            select {BatchColumns}
+            from {s}.batches
+            order by created_at desc, id desc
+            offset @offset rows fetch next @limit rows only
+            """;
+
+        // READPAST: two cleaners at once delete different batches instead of waiting for each other.
+        DeleteFinishedBatches = $"""
+            set nocount on;
+            declare @expired table (id nvarchar(64) {Binary} not null primary key);
+
+            insert into @expired (id)
+            select top (@max_count) id
+            from {s}.batches with (updlock, readpast, rowlock, readcommittedlock)
+            where completed_at is not null and completed_at < @completed_before
+            order by completed_at, id;
+
+            delete batch
+            from {s}.batches as batch with (forceseek)
+            inner join @expired as expired on expired.id = batch.id;
+
+            select @@rowcount;
+            """;
+
+        // Counts a finished job of a batch (BatchRules.RecordFinishedJob). The row lock makes jobs that finish at
+        // once count one after the other; the right-hand sides read the counts before this update, so the job that
+        // brings the total to job_count completes the batch. A completed batch is not changed and returns no row.
+        CountFinishedBatchJob = $"""
+            set nocount on;
+            update {s}.batches with (rowlock)
+            set succeeded_count = succeeded_count + @succeeded,
+                failed_count = failed_count + @failed,
+                completed_at = case when succeeded_count + failed_count + 1 >= job_count then @now else null end
+            output inserted.id, inserted.created_at, inserted.job_count, inserted.succeeded_count,
+                   inserted.failed_count, inserted.completed_at
+            where id = @id and completed_at is null;
+            """;
+
+        // Enqueues or cancels the awaiting continuations of a batch that completed as @parent_state
+        // (BatchRules.GetOutcome), and returns them, so the cancelled ones can resolve their own continuations.
+        // It runs once per batch, so the table variables cost little.
+        ResolveBatchContinuations = $"""
+            set nocount on;
+            declare @children table (id nvarchar(64) {Binary} not null primary key);
+            declare @resolved table (id nvarchar(64) {Binary} not null, state smallint not null);
+
+            insert into @children (id)
+            select id
+            from {s}.jobs with (index(ix_jobs_awaiting_batch), updlock, rowlock)
+            where parent_batch_id = @batch_id and state = 6;
+
+            update job
+            set state = case when {ContinuationRuns} then 1 else 5 end,
+                due_at = case when {ContinuationRuns} then @now else job.due_at end,
+                completed_at = case when {ContinuationRuns} then null else @now end
+            output inserted.id, inserted.state into @resolved (id, state)
+            from {s}.jobs as job with (forceseek)
+            inner join @children as child on child.id = job.id;
+
+            insert into {s}.job_history (job_id, at, state, reason)
+            select id, @now, state, case when state = 1 then @released_reason else @cancelled_reason end
+            from @resolved;
+
+            select id, state from @resolved;
+            """;
 
         // Takes the expired leases first, then the due jobs, each through its filtered index, in one statement.
         // UPDLOCK + READPAST in the inner reads skip the rows that other workers are taking. The history goes to
@@ -103,13 +197,15 @@ internal sealed class SqlServerCommands
         // Only the current lease owner may move a processing job; otherwise the queue comes back as null.
         // An error replaces the stored one; no error keeps it. The second column says whether the job has awaiting
         // continuations: it is read in a statement after the update, which waited for the lock of any continuation
-        // being created, so it sees that continuation.
+        // being created, so it sees that continuation. The third is the job's batch.
         TransitionJob = $"""
             set nocount on;
             declare @queue nvarchar(100);
+            declare @batch_id nvarchar(64);
 
             update {s}.jobs
             set @queue = queue,
+                @batch_id = batch_id,
                 state = @new_state,
                 due_at = coalesce(@due_at, due_at),
                 attempt = case when @undo_attempt = 1 then attempt - 1 else attempt end,
@@ -126,7 +222,8 @@ internal sealed class SqlServerCommands
             select @queue,
                    case when @queue is not null and exists (
                        select 1 from {s}.jobs with (index(ix_jobs_awaiting)) where parent_job_id = @id and state = 6)
-                   then 1 else 0 end;
+                   then 1 else 0 end,
+                   @batch_id;
             """;
 
         // Enqueues or cancels the awaiting continuations of parents that ended in @parent_state, and returns
@@ -279,6 +376,7 @@ internal sealed class SqlServerCommands
             where (@state is null or state = @state)
               and (@queue is null or queue = @queue)
               and (@parent_job_id is null or parent_job_id = @parent_job_id)
+              and (@batch_id is null or batch_id = @batch_id)
             order by created_at desc, id desc
             offset @offset rows fetch next @limit rows only
             option (recompile)
@@ -309,11 +407,14 @@ internal sealed class SqlServerCommands
             select @@rowcount;
             """;
 
-        // Only dead-lettered (4) and cancelled (5) jobs; any other state changes nothing and returns 0.
+        // Only dead-lettered (4) and cancelled (5) jobs; any other state changes nothing and returns 0. A job of a
+        // batch that has not completed is uncounted, so the batch waits for its new run (BatchRules.RecordRequeuedJob).
         RequeueJob = $"""
             set nocount on;
+            declare @batch_id nvarchar(64);
+
             update {s}.jobs
-            set state = 1, due_at = @now, attempt = 0, completed_at = null
+            set @batch_id = batch_id, state = 1, due_at = @now, attempt = 0, completed_at = null
             where id = @id and state in (4, 5);
 
             if @@rowcount = 0
@@ -323,6 +424,12 @@ internal sealed class SqlServerCommands
             end
 
             insert into {s}.job_history (job_id, at, state, reason) values (@id, @now, 1, @reason);
+
+            if @batch_id is not null
+                update {s}.batches
+                set failed_count = failed_count - 1
+                where id = @batch_id and completed_at is null;
+
             select 1;
             """;
 
@@ -338,6 +445,20 @@ internal sealed class SqlServerCommands
     public string CreateJob { get; }
 
     public string LockParentJob { get; }
+
+    public string LockParentBatch { get; }
+
+    public string CreateBatch { get; }
+
+    public string GetBatch { get; }
+
+    public string ListBatches { get; }
+
+    public string DeleteFinishedBatches { get; }
+
+    public string CountFinishedBatchJob { get; }
+
+    public string ResolveBatchContinuations { get; }
 
     /// <summary>Acquire for one queue (@queue), the common case: no table-valued parameter.</summary>
     public string AcquireFromQueue { get; }

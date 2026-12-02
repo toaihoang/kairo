@@ -108,6 +108,16 @@ internal sealed class Journal : IInMemoryChangeLog, IDisposable
         Append(new JournalEntry { Kind = JournalEntryKind.ServerRemoved, Id = serverId });
     }
 
+    public void BatchChanged(BatchRecord batch)
+    {
+        Append(new JournalEntry { Kind = JournalEntryKind.BatchChanged, Batch = batch });
+    }
+
+    public void BatchDeleted(string batchId)
+    {
+        Append(new JournalEntry { Kind = JournalEntryKind.BatchDeleted, Id = batchId });
+    }
+
     /// <summary>
     /// Returns once every change reported so far is on disk. Cancellation is not observed: once a change is in
     /// memory, it must reach the disk, whoever waits for it.
@@ -270,6 +280,7 @@ internal sealed class Journal : IInMemoryChangeLog, IDisposable
             RecurringJobs = records.RecurringJobs,
             Locks = records.Locks,
             Servers = records.Servers,
+            Batches = records.Batches,
         };
 
         string temporaryPath = _snapshotPath + ".tmp";

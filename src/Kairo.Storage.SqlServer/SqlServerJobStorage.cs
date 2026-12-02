@@ -137,18 +137,29 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             completedAt = transition.Now;
         }
 
-        // A finished job and its continuations change together. Separate statements: the update waits for the
-        // row lock of a continuation being created, and the later statements see that continuation.
+        // A finished job, its continuations and its batch change together. Separate statements: each update waits
+        // for the row lock of a continuation being created, and the later statements see that continuation.
         return RunAsync(
             async (connection, transaction) =>
             {
                 TransitionOutcome outcome = await UpdateTransitionedJobAsync(connection, transaction, transition, completedAt, cancellationToken).ConfigureAwait(false);
-                if (outcome.HasAwaitingContinuations && transition.NewState.IsTerminal())
+                if (!outcome.Updated || !transition.NewState.IsTerminal())
                 {
-                    await ResolveContinuationsAsync(connection, transaction, transition.JobId, transition.NewState, transition.Now, cancellationToken).ConfigureAwait(false);
+                    return outcome.Updated;
                 }
 
-                return outcome.Updated;
+                if (outcome.HasAwaitingContinuations)
+                {
+                    List<string> parentIds = new List<string> { transition.JobId };
+                    await ResolveContinuationsAsync(connection, transaction, parentIds, transition.NewState, transition.Now, cancellationToken).ConfigureAwait(false);
+                }
+
+                if (outcome.BatchId is not null)
+                {
+                    await CountFinishedBatchJobAsync(connection, transaction, outcome.BatchId, transition.NewState, transition.Now, cancellationToken).ConfigureAwait(false);
+                }
+
+                return true;
             },
             cancellationToken);
     }
@@ -468,6 +479,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
                 SqlServerParameters.AddSmallInt(command, "state", (int?)query.State);
                 SqlServerParameters.AddText(command, "queue", query.Queue);
                 SqlServerParameters.AddText(command, "parent_job_id", query.ParentJobId);
+                SqlServerParameters.AddText(command, "batch_id", query.BatchId);
                 SqlServerParameters.AddInteger(command, "offset", query.Offset);
                 SqlServerParameters.AddInteger(command, "limit", query.Limit);
                 return await ReadJobsAsync(command, cancellationToken).ConfigureAwait(false);
@@ -528,6 +540,78 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
                 SqlServerParameters.AddTime(command, "updated_at", now);
                 object? changed = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
                 return Convert.ToInt32(changed, CultureInfo.InvariantCulture) > 0;
+            },
+            cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public async Task CreateBatchAsync(BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
+    {
+        BatchRules.ValidateNewBatch(batch, jobs);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        // Inside KairoSqlServer.EnlistTransaction, the batch is written with the app's transaction.
+        SqlTransaction? enlisted = KairoSqlServer.CurrentTransaction;
+        if (enlisted is not null)
+        {
+            SqlConnection connection = enlisted.Connection ?? throw new InvalidOperationException("The enlisted transaction is already committed or rolled back.");
+            await InsertBatchAsync(connection, enlisted, batch, jobs, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await RunAsync((connection, transaction) => InsertBatchAsync(connection, transaction, batch, jobs, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<BatchRecord?> GetBatchAsync(string batchId, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<BatchRecord> batches = await RunAsync(
+            async (connection, transaction) =>
+            {
+                await using SqlCommand command = new SqlCommand(_commands.GetBatch, connection, transaction);
+                SqlServerParameters.AddText(command, "id", batchId);
+                return await ReadBatchesAsync(command, cancellationToken).ConfigureAwait(false);
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (batches.Count == 0)
+        {
+            return null;
+        }
+
+        return batches[0];
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<BatchRecord>> ListBatchesAsync(BatchQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        query.Validate();
+
+        return RunAsync(
+            async (connection, transaction) =>
+            {
+                await using SqlCommand command = new SqlCommand(_commands.ListBatches, connection, transaction);
+                SqlServerParameters.AddInteger(command, "offset", query.Offset);
+                SqlServerParameters.AddInteger(command, "limit", query.Limit);
+                return await ReadBatchesAsync(command, cancellationToken).ConfigureAwait(false);
+            },
+            cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<int> DeleteFinishedBatchesAsync(DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+
+        return RunAsync(
+            async (connection, transaction) =>
+            {
+                await using SqlCommand command = new SqlCommand(_commands.DeleteFinishedBatches, connection, transaction);
+                SqlServerParameters.AddTime(command, "completed_before", completedBefore);
+                SqlServerParameters.AddInteger(command, "max_count", maxCount);
+                object? deleted = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                return Convert.ToInt32(deleted, CultureInfo.InvariantCulture);
             },
             cancellationToken);
     }
@@ -595,6 +679,18 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         }
 
         return jobs;
+    }
+
+    private static async Task<IReadOnlyList<BatchRecord>> ReadBatchesAsync(SqlCommand command, CancellationToken cancellationToken)
+    {
+        List<BatchRecord> batches = new List<BatchRecord>();
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            batches.Add(SqlServerRecordReader.ReadBatch(reader));
+        }
+
+        return batches;
     }
 
     private static async Task<IReadOnlyList<RecurringJobRecord>> ReadRecurringJobsAsync(SqlCommand command, CancellationToken cancellationToken)
@@ -685,6 +781,11 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             return await InsertJobAsync(connection, transaction, job, reason: null, cancellationToken).ConfigureAwait(false);
         }
 
+        if (job.ParentBatchId is not null)
+        {
+            return await CreateBatchContinuationAsync(connection, transaction, job, cancellationToken).ConfigureAwait(false);
+        }
+
         object? parentState;
         await using (SqlCommand command = new SqlCommand(_commands.LockParentJob, connection, transaction))
         {
@@ -707,6 +808,114 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         return await InsertJobAsync(connection, transaction, resolved.Job, resolved.Reason, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Stores a continuation of a batch, with the batch locked, so it cannot complete in between: a completed batch
+    /// resolves the continuation now, and a running one when it completes.
+    /// </summary>
+    private async Task<string> CreateBatchContinuationAsync(SqlConnection connection, SqlTransaction transaction, JobRecord job, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<BatchRecord> batches;
+        await using (SqlCommand command = new SqlCommand(_commands.LockParentBatch, connection, transaction))
+        {
+            SqlServerParameters.AddText(command, "id", job.ParentBatchId);
+            batches = await ReadBatchesAsync(command, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (batches.Count == 0)
+        {
+            throw new ArgumentException($"The parent batch '{job.ParentBatchId}' was not found.", nameof(job));
+        }
+
+        BatchRecord batch = batches[0];
+        if (!batch.CompletedAt.HasValue)
+        {
+            return await InsertJobAsync(connection, transaction, job, reason: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        ResolvedContinuation resolved = BatchRules.ResolveContinuation(job, batch, job.CreatedAt);
+        return await InsertJobAsync(connection, transaction, resolved.Job, resolved.Reason, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Inserts a batch and its jobs inside <paramref name="transaction"/>.</summary>
+    private async Task<bool> InsertBatchAsync(SqlConnection connection, SqlTransaction transaction, BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
+    {
+        await using SqlCommand command = new SqlCommand(_commands.CreateBatch, connection, transaction);
+        SqlServerParameters.AddText(command, "id", batch.Id);
+        SqlServerParameters.AddTime(command, "created_at", batch.CreatedAt);
+        SqlServerParameters.AddInteger(command, "job_count", batch.JobCount);
+        SqlServerParameters.AddBatchJobs(command, "jobs", _commands.Schema, jobs);
+
+        try
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqlException ex) when (ex.Number == PrimaryKeyViolation)
+        {
+            throw new InvalidOperationException($"The batch '{batch.Id}', or one of its jobs, has the id of an existing record.", ex);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Counts a finished job of a batch. When it completes the batch, enqueues or cancels the batch's continuations,
+    /// and resolves the continuations of the cancelled ones.
+    /// </summary>
+    private async Task CountFinishedBatchJobAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        string batchId,
+        JobState jobState,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        int succeeded = 0;
+        int failed = 1;
+        if (jobState == JobState.Succeeded)
+        {
+            succeeded = 1;
+            failed = 0;
+        }
+
+        IReadOnlyList<BatchRecord> counted;
+        await using (SqlCommand command = new SqlCommand(_commands.CountFinishedBatchJob, connection, transaction))
+        {
+            SqlServerParameters.AddText(command, "id", batchId);
+            SqlServerParameters.AddInteger(command, "succeeded", succeeded);
+            SqlServerParameters.AddInteger(command, "failed", failed);
+            SqlServerParameters.AddTime(command, "now", now);
+            counted = await ReadBatchesAsync(command, cancellationToken).ConfigureAwait(false);
+        }
+
+        // No row: the batch was already completed (a requeued job finished again) or deleted.
+        if (counted.Count == 0 || !counted[0].CompletedAt.HasValue)
+        {
+            return;
+        }
+
+        BatchRecord batch = counted[0];
+        List<string> cancelledIds = new List<string>();
+        await using (SqlCommand command = new SqlCommand(_commands.ResolveBatchContinuations, connection, transaction))
+        {
+            SqlServerParameters.AddText(command, "batch_id", batch.Id);
+            SqlServerParameters.AddSmallInt(command, "parent_state", (int)BatchRules.GetOutcome(batch));
+            SqlServerParameters.AddTime(command, "now", now);
+            SqlServerParameters.AddLongText(command, "released_reason", BatchRules.ReleasedReason(batch));
+            SqlServerParameters.AddLongText(command, "cancelled_reason", BatchRules.CancelledReason(batch));
+
+            await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if ((JobState)reader.GetInt16(1) != JobState.Enqueued)
+                {
+                    cancelledIds.Add(reader.GetString(0));
+                }
+            }
+        }
+
+        await ResolveContinuationsAsync(connection, transaction, cancelledIds, JobState.Cancelled, now, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Inserts a job with its first history entry, or returns the id of the job with the same idempotency key.</summary>
     private async Task<string> InsertJobAsync(SqlConnection connection, SqlTransaction transaction, JobRecord job, string? reason, CancellationToken cancellationToken)
     {
@@ -727,6 +936,8 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         SqlServerParameters.AddSmallInt(command, "continue_when", (int)job.ContinueWhen);
         SqlServerParameters.AddLongText(command, "trace_parent", job.TraceParent);
         SqlServerParameters.AddLongText(command, "trace_state", job.TraceState);
+        SqlServerParameters.AddText(command, "batch_id", job.BatchId);
+        SqlServerParameters.AddText(command, "parent_batch_id", job.ParentBatchId);
         SqlServerParameters.AddLongText(command, "reason", reason);
 
         try
@@ -762,7 +973,8 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         bool updated = !reader.IsDBNull(0);
         bool hasAwaitingContinuations = reader.GetInt32(1) == 1;
-        return new TransitionOutcome(updated, hasAwaitingContinuations);
+        string? batchId = SqlServerRecordReader.GetNullableString(reader, 2);
+        return new TransitionOutcome(updated, hasAwaitingContinuations, batchId);
     }
 
     private static int CompareByDueTime(JobRecord first, JobRecord second)
@@ -783,12 +995,12 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
     private async Task ResolveContinuationsAsync(
         SqlConnection connection,
         SqlTransaction transaction,
-        string parentJobId,
+        List<string> finishedParentIds,
         JobState parentState,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        List<string> parentIds = new List<string> { parentJobId };
+        List<string> parentIds = finishedParentIds;
         while (parentIds.Count > 0)
         {
             List<string> cancelledIds = new List<string>();
@@ -814,6 +1026,6 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         }
     }
 
-    /// <summary>Whether the transition happened, and whether the job has continuations to resolve.</summary>
-    private sealed record TransitionOutcome(bool Updated, bool HasAwaitingContinuations);
+    /// <summary>Whether the transition happened, whether the job has continuations to resolve, and its batch.</summary>
+    private sealed record TransitionOutcome(bool Updated, bool HasAwaitingContinuations, string? BatchId);
 }

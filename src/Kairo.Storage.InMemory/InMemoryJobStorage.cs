@@ -9,7 +9,7 @@ namespace Kairo.Storage.InMemory;
 /// One lock guards all state, which makes every operation atomic. Methods whose names end in
 /// "WhileLocked" must only be called while holding that lock. Waiting jobs are indexed per queue,
 /// sorted by due time, so acquiring does not scan the finished jobs.
-/// Every change to the stored records (jobs, history, recurring jobs, locks and servers) goes through
+/// Every change to the stored records (jobs, history, batches, recurring jobs, locks and servers) goes through
 /// one of the Put/Remove methods, which also report it to the change log, if there is one: that is how
 /// the JSON file storage keeps a durable copy. The indexes are not reported; they follow from the jobs.
 /// </remarks>
@@ -23,6 +23,8 @@ public sealed class InMemoryJobStorage : IJobStorage
     private readonly Dictionary<string, SortedSet<WaitingJob>> _waitingJobsByQueue = new Dictionary<string, SortedSet<WaitingJob>>(StringComparer.Ordinal);
     private readonly HashSet<string> _processingJobIds = new HashSet<string>(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> _awaitingJobIdsByParent = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> _awaitingJobIdsByParentBatch = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+    private readonly Dictionary<string, BatchRecord> _batches = new Dictionary<string, BatchRecord>(StringComparer.Ordinal);
     private readonly Dictionary<string, RecurringJobRecord> _recurringJobs = new Dictionary<string, RecurringJobRecord>(StringComparer.Ordinal);
     private readonly Dictionary<string, HeldLock> _locks = new Dictionary<string, HeldLock>(StringComparer.Ordinal);
     private readonly Dictionary<string, ServerRecord> _servers = new Dictionary<string, ServerRecord>(StringComparer.Ordinal);
@@ -153,6 +155,7 @@ public sealed class InMemoryJobStorage : IJobStorage
             if (updated.State.IsTerminal())
             {
                 ResolveContinuationsWhileLocked(job.Id, updated.State, transition.Now);
+                CountFinishedBatchJobWhileLocked(updated, transition.Now);
             }
 
             return Task.FromResult(true);
@@ -480,6 +483,12 @@ public sealed class InMemoryJobStorage : IJobStorage
             PutJobWhileLocked(requeued);
             AddWaitingJobWhileLocked(requeued);
             AddHistoryWhileLocked(jobId, new JobHistoryEntry(now, JobState.Enqueued, Reason: reason));
+
+            if (job.BatchId is not null && _batches.TryGetValue(job.BatchId, out BatchRecord? batch))
+            {
+                PutBatchWhileLocked(BatchRules.RecordRequeuedJob(batch));
+            }
+
             return Task.FromResult(true);
         }
     }
@@ -496,6 +505,92 @@ public sealed class InMemoryJobStorage : IJobStorage
 
             PutRecurringJobWhileLocked(record with { IsPaused = isPaused, UpdatedAt = now });
             return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task CreateBatchAsync(BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
+    {
+        BatchRules.ValidateNewBatch(batch, jobs);
+
+        lock (_lock)
+        {
+            // Everything is checked before anything is stored, so a failure stores nothing.
+            if (_batches.ContainsKey(batch.Id))
+            {
+                throw new InvalidOperationException($"A batch with id '{batch.Id}' already exists.");
+            }
+
+            foreach (JobRecord job in jobs)
+            {
+                if (_jobs.ContainsKey(job.Id))
+                {
+                    throw new InvalidOperationException($"A job with id '{job.Id}' already exists.");
+                }
+            }
+
+            PutBatchWhileLocked(batch);
+            foreach (JobRecord job in jobs)
+            {
+                StoreNewJobWhileLocked(job, reason: null);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc/>
+    public Task<BatchRecord?> GetBatchAsync(string batchId, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            _batches.TryGetValue(batchId, out BatchRecord? batch);
+            return Task.FromResult(batch);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<BatchRecord>> ListBatchesAsync(BatchQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        query.Validate();
+
+        List<BatchRecord> batches;
+        lock (_lock)
+        {
+            batches = new List<BatchRecord>(_batches.Values);
+        }
+
+        batches.Sort(CompareBatchesNewestFirst);
+        List<BatchRecord> page = batches.Skip(query.Offset).Take(query.Limit).ToList();
+        return Task.FromResult<IReadOnlyList<BatchRecord>>(page);
+    }
+
+    /// <inheritdoc/>
+    public Task<int> DeleteFinishedBatchesAsync(DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+
+        lock (_lock)
+        {
+            List<BatchRecord> expired = new List<BatchRecord>();
+            foreach (BatchRecord batch in _batches.Values)
+            {
+                if (batch.CompletedAt < completedBefore)
+                {
+                    expired.Add(batch);
+                }
+            }
+
+            expired.Sort(CompareBatchesByCompletedAt);
+            int deleted = 0;
+            foreach (BatchRecord batch in expired.Take(maxCount))
+            {
+                RemoveBatchWhileLocked(batch.Id);
+                deleted++;
+            }
+
+            return Task.FromResult(deleted);
         }
     }
 
@@ -524,7 +619,8 @@ public sealed class InMemoryJobStorage : IJobStorage
                 history,
                 _recurringJobs.Values.ToArray(),
                 locks,
-                _servers.Values.ToArray());
+                _servers.Values.ToArray(),
+                _batches.Values.ToArray());
 
             if (whileLocked is not null)
             {
@@ -545,7 +641,7 @@ public sealed class InMemoryJobStorage : IJobStorage
 
         lock (_lock)
         {
-            if (_jobs.Count > 0 || _recurringJobs.Count > 0 || _locks.Count > 0 || _servers.Count > 0)
+            if (_jobs.Count > 0 || _recurringJobs.Count > 0 || _locks.Count > 0 || _servers.Count > 0 || _batches.Count > 0)
             {
                 throw new InvalidOperationException("Records can only be imported into an empty storage.");
             }
@@ -593,6 +689,11 @@ public sealed class InMemoryJobStorage : IJobStorage
             foreach (ServerRecord server in snapshot.Servers)
             {
                 _servers[server.Id] = server;
+            }
+
+            foreach (BatchRecord batch in snapshot.Batches)
+            {
+                _batches[batch.Id] = batch;
             }
         }
     }
@@ -648,6 +749,11 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
 
         if (query.ParentJobId is not null && !string.Equals(job.ParentJobId, query.ParentJobId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (query.BatchId is not null && !string.Equals(job.BatchId, query.BatchId, StringComparison.Ordinal))
         {
             return false;
         }
@@ -783,19 +889,54 @@ public sealed class InMemoryJobStorage : IJobStorage
         string? reason = null;
         if (job.State == JobState.Awaiting)
         {
-            if (!_jobs.TryGetValue(job.ParentJobId!, out JobRecord? parent))
+            ResolvedContinuation? resolved = ResolveNewContinuationWhileLocked(job);
+            if (resolved is not null)
             {
-                throw new ArgumentException($"The parent job '{job.ParentJobId}' was not found.", nameof(job));
-            }
-
-            if (parent.State.IsTerminal())
-            {
-                ResolvedContinuation resolved = ContinuationRules.Resolve(job, parent.State, job.CreatedAt);
                 job = resolved.Job;
                 reason = resolved.Reason;
             }
         }
 
+        StoreNewJobWhileLocked(job, reason);
+        return job.Id;
+    }
+
+    /// <summary>
+    /// Returns the resolved continuation when its parent job or batch has already finished, or null when it must wait.
+    /// </summary>
+    private ResolvedContinuation? ResolveNewContinuationWhileLocked(JobRecord continuation)
+    {
+        if (continuation.ParentBatchId is not null)
+        {
+            if (!_batches.TryGetValue(continuation.ParentBatchId, out BatchRecord? batch))
+            {
+                throw new ArgumentException($"The parent batch '{continuation.ParentBatchId}' was not found.", nameof(continuation));
+            }
+
+            if (!batch.CompletedAt.HasValue)
+            {
+                return null;
+            }
+
+            return BatchRules.ResolveContinuation(continuation, batch, continuation.CreatedAt);
+        }
+
+        if (!_jobs.TryGetValue(continuation.ParentJobId!, out JobRecord? parent))
+        {
+            throw new ArgumentException($"The parent job '{continuation.ParentJobId}' was not found.", nameof(continuation));
+        }
+
+        if (!parent.State.IsTerminal())
+        {
+            return null;
+        }
+
+        return ContinuationRules.Resolve(continuation, parent.State, continuation.CreatedAt);
+    }
+
+    /// <summary>Stores a checked new job with its indexes and its first history entry.</summary>
+    private void StoreNewJobWhileLocked(JobRecord job, string? reason)
+    {
         PutJobWhileLocked(job);
         if (job.IdempotencyKey is not null)
         {
@@ -812,19 +953,96 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
 
         AddHistoryWhileLocked(job.Id, new JobHistoryEntry(job.CreatedAt, job.State, Reason: reason));
-        return job.Id;
     }
 
     private void AddAwaitingJobWhileLocked(JobRecord job)
     {
-        string parentJobId = job.ParentJobId!;
-        if (!_awaitingJobIdsByParent.TryGetValue(parentJobId, out List<string>? children))
+        if (job.ParentBatchId is not null)
+        {
+            AddToIndex(_awaitingJobIdsByParentBatch, job.ParentBatchId, job.Id);
+        }
+        else
+        {
+            AddToIndex(_awaitingJobIdsByParent, job.ParentJobId!, job.Id);
+        }
+    }
+
+    private static void AddToIndex(Dictionary<string, List<string>> index, string parentId, string jobId)
+    {
+        if (!index.TryGetValue(parentId, out List<string>? children))
         {
             children = new List<string>();
-            _awaitingJobIdsByParent.Add(parentJobId, children);
+            index.Add(parentId, children);
         }
 
-        children.Add(job.Id);
+        children.Add(jobId);
+    }
+
+    /// <summary>
+    /// Counts a finished job of a batch. When it completes the batch, enqueues or cancels the batch's continuations;
+    /// a cancelled continuation is a finished parent, so its own continuations are resolved too.
+    /// </summary>
+    private void CountFinishedBatchJobWhileLocked(JobRecord job, DateTimeOffset now)
+    {
+        if (job.BatchId is null || !_batches.TryGetValue(job.BatchId, out BatchRecord? batch))
+        {
+            return;
+        }
+
+        BatchRecord counted = BatchRules.RecordFinishedJob(batch, job.State, now);
+        if (counted == batch)
+        {
+            return;
+        }
+
+        PutBatchWhileLocked(counted);
+        if (!counted.CompletedAt.HasValue)
+        {
+            return;
+        }
+
+        if (!_awaitingJobIdsByParentBatch.Remove(counted.Id, out List<string>? children))
+        {
+            return;
+        }
+
+        foreach (string childId in children)
+        {
+            ResolvedContinuation resolved = BatchRules.ResolveContinuation(_jobs[childId], counted, now);
+            PutJobWhileLocked(resolved.Job);
+            AddHistoryWhileLocked(childId, new JobHistoryEntry(now, resolved.Job.State, Reason: resolved.Reason));
+
+            if (resolved.Job.State == JobState.Enqueued)
+            {
+                AddWaitingJobWhileLocked(resolved.Job);
+            }
+            else
+            {
+                ResolveContinuationsWhileLocked(childId, resolved.Job.State, now);
+            }
+        }
+    }
+
+    private static int CompareBatchesNewestFirst(BatchRecord first, BatchRecord second)
+    {
+        int byCreatedAt = second.CreatedAt.CompareTo(first.CreatedAt);
+        if (byCreatedAt != 0)
+        {
+            return byCreatedAt;
+        }
+
+        return string.CompareOrdinal(second.Id, first.Id);
+    }
+
+    private static int CompareBatchesByCompletedAt(BatchRecord first, BatchRecord second)
+    {
+        int byCompletedAt = Nullable.Compare(first.CompletedAt, second.CompletedAt);
+        if (byCompletedAt != 0)
+        {
+            return byCompletedAt;
+        }
+
+        return string.CompareOrdinal(first.Id, second.Id);
     }
 
     /// <summary>
@@ -1003,6 +1221,18 @@ public sealed class InMemoryJobStorage : IJobStorage
         {
             _changeLog?.ServerRemoved(serverId);
         }
+    }
+
+    private void PutBatchWhileLocked(BatchRecord batch)
+    {
+        _batches[batch.Id] = batch;
+        _changeLog?.BatchChanged(batch);
+    }
+
+    private void RemoveBatchWhileLocked(string batchId)
+    {
+        _batches.Remove(batchId);
+        _changeLog?.BatchDeleted(batchId);
     }
 
     /// <summary>A job in the waiting index, ordered by due time, then by insertion order.</summary>

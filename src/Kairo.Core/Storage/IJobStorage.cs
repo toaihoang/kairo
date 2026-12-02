@@ -13,7 +13,8 @@ public interface IJobStorage
 {
     /// <summary>
     /// Stores a new job in the <see cref="JobState.Scheduled"/> or <see cref="JobState.Enqueued"/> state,
-    /// or a continuation in the <see cref="JobState.Awaiting"/> state with <see cref="JobRecord.ParentJobId"/>.
+    /// or a continuation in the <see cref="JobState.Awaiting"/> state with <see cref="JobRecord.ParentJobId"/>
+    /// or <see cref="JobRecord.ParentBatchId"/>.
     /// When <see cref="JobRecord.IdempotencyKey"/> matches an existing job, nothing is stored
     /// and the existing job's id is returned.
     /// </summary>
@@ -22,7 +23,9 @@ public interface IJobStorage
     /// <see cref="ContinuationRules.Resolve"/> (at <see cref="JobRecord.CreatedAt"/>). Checking the parent and
     /// storing the continuation must be atomic with the parent's <see cref="TransitionAsync"/>, so that a
     /// continuation is never left awaiting a parent that has finished.
-    /// Throws <see cref="ArgumentException"/> when the parent does not exist.
+    /// A continuation of a batch that has completed is resolved at once with <see cref="BatchRules.ResolveContinuation"/>,
+    /// atomically with the transition that completes the batch in the same way.
+    /// Throws <see cref="ArgumentException"/> when the parent job or batch does not exist.
     /// </remarks>
     Task<string> CreateAsync(JobRecord job, CancellationToken cancellationToken);
 
@@ -52,6 +55,9 @@ public interface IJobStorage
     /// When the new state is terminal, the job's awaiting continuations are resolved in the same atomic
     /// operation with <see cref="ContinuationRules.Resolve"/> (at <see cref="JobTransition.Now"/>), and a
     /// cancelled continuation resolves its own continuations the same way, as a parent that was cancelled.
+    /// When the job belongs to a batch, the same operation counts it with <see cref="BatchRules.RecordFinishedJob"/>;
+    /// when that completes the batch, the batch's awaiting continuations are resolved with
+    /// <see cref="BatchRules.ResolveContinuation"/>, and cancelled ones resolve their own continuations as above.
     /// </remarks>
     Task<bool> TransitionAsync(JobTransition transition, CancellationToken cancellationToken);
 
@@ -131,7 +137,10 @@ public interface IJobStorage
     /// and records <paramref name="reason"/> in its history. The last error is kept. Returns false, and changes
     /// nothing, when the job does not exist or is in another state.
     /// </summary>
-    /// <remarks>Continuations that the job already resolved stay as they are.</remarks>
+    /// <remarks>
+    /// Continuations that the job already resolved stay as they are. When the job belongs to a batch, the same
+    /// operation uncounts it with <see cref="BatchRules.RecordRequeuedJob"/>.
+    /// </remarks>
     Task<bool> RequeueAsync(string jobId, DateTimeOffset now, string reason, CancellationToken cancellationToken);
 
     /// <summary>
@@ -139,4 +148,23 @@ public interface IJobStorage
     /// <see cref="RecurringJobRecord.UpdatedAt"/>. Returns false when the recurring job does not exist.
     /// </summary>
     Task<bool> SetRecurringPausedAsync(string name, bool isPaused, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stores a new batch with its jobs in one atomic operation: afterwards either all of them exist, or none.
+    /// Checks them with <see cref="BatchRules.ValidateNewBatch"/> first.
+    /// </summary>
+    Task CreateBatchAsync(BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken);
+
+    /// <summary>Returns the batch with this id, or <see langword="null"/> when there is none.</summary>
+    Task<BatchRecord?> GetBatchAsync(string batchId, CancellationToken cancellationToken);
+
+    /// <summary>Returns one page of the batches, newest first.</summary>
+    Task<IReadOnlyList<BatchRecord>> ListBatchesAsync(BatchQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Deletes up to <paramref name="maxCount"/> completed batches whose <see cref="BatchRecord.CompletedAt"/> is
+    /// before <paramref name="completedBefore"/>, oldest first, and returns how many it deleted. Their jobs are kept;
+    /// they are deleted by their own retention.
+    /// </summary>
+    Task<int> DeleteFinishedBatchesAsync(DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken);
 }

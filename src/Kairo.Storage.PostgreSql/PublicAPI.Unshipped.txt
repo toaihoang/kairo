@@ -45,3 +45,7 @@ static Kairo.PostgreSqlKairoBuilderExtensions.UsePostgreSqlStorage(this Kairo.Ka
 static Kairo.Storage.PostgreSql.KairoPostgreSql.EnlistTransaction(Npgsql.NpgsqlTransaction! transaction) -> System.IDisposable!
 static Kairo.Storage.PostgreSql.KairoPostgreSql.GenerateMigrationScript(string! schema = "kairo", int fromVersion = 0, bool inTransaction = true) -> string!
 static Kairo.Storage.PostgreSql.KairoPostgreSql.LatestSchemaVersion.get -> int
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.CreateBatchAsync(Kairo.Storage.BatchRecord! batch, System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!

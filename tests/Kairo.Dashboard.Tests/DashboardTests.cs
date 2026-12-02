@@ -127,6 +127,57 @@ public sealed class DashboardTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Batches_AreListedWithTheirCounts_AndEachBatchShowsItsJobs()
+    {
+        BatchRecord batch = new BatchRecord { Id = "import", CreatedAt = s_now, JobCount = 2 };
+        await _storage.CreateBatchAsync(batch, new[] { NewJob("import-1", "import-1") with { BatchId = "import" }, NewJob("import-2", "import-2") with { BatchId = "import" } }, CancellationToken.None);
+        await SucceedAsync("import-1", "import-1");
+        JobRecord report = NewJob("import-report", "reports") with { State = JobState.Awaiting, ParentBatchId = "import", ContinueWhen = ContinueWhen.Succeeded };
+        await _storage.CreateAsync(report, CancellationToken.None);
+        await StartAsync();
+
+        Page list = await GetAsync("/kairo/batches");
+        Assert.Equal(HttpStatusCode.OK, list.Status);
+        Assert.Contains("href=\"/kairo/batches/import\"", list.Body, StringComparison.Ordinal);
+        Assert.Contains("Running", list.Body, StringComparison.Ordinal);
+
+        Page detail = await GetAsync("/kairo/batches/import");
+        Assert.Equal(HttpStatusCode.OK, detail.Status);
+        Assert.Contains("href=\"/kairo/jobs/import-1\"", detail.Body, StringComparison.Ordinal);
+        Assert.Contains("href=\"/kairo/jobs/import-2\"", detail.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("import-report", detail.Body, StringComparison.Ordinal);
+
+        Page member = await GetAsync("/kairo/jobs/import-1");
+        Assert.Contains("href=\"/kairo/batches/import\"", member.Body, StringComparison.Ordinal);
+
+        Page continuation = await GetAsync("/kairo/jobs/import-report");
+        Assert.Contains("href=\"/kairo/batches/import\"", continuation.Body, StringComparison.Ordinal);
+        Assert.Contains("when it succeeds, every job", continuation.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Batch_ThatDoesNotExist_IsNotFound_AndABadPageIsABadRequest()
+    {
+        await StartAsync();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await GetAsync("/kairo/batches/missing")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync("/kairo/batches?page=0")).Status);
+    }
+
+    [Fact]
+    public async Task LongErrors_AreShortened_WithAnEllipsis()
+    {
+        await _storage.CreateAsync(NewJob("long-error", "long"), CancellationToken.None);
+        await FailAsync("long-error", "long", new string('x', 130));
+        await StartAsync();
+
+        Page jobs = await GetAsync("/kairo/jobs?queue=long");
+
+        // HtmlEncoder writes the ellipsis as a character reference.
+        Assert.Contains(new string('x', 120) + "&#x2026;<", jobs.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Job_ThatDoesNotExist_IsNotFound()
     {
         await StartAsync();

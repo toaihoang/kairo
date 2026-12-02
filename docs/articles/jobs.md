@@ -69,6 +69,29 @@ await jobs.ContinueWithAsync<ArchiveOrderJob, OrderId>(invoiceJob, orderId, Cont
 - A continuation of a job that has already finished is enqueued or cancelled when it is created.
 - Creating a continuation and finishing its parent are atomic with each other in every storage.
 
+## Batches
+A batch is a group of jobs created at once. It completes when its last job has finished, and its continuations run then:
+
+```csharp
+string importId = await jobs.StartBatchAsync(batch =>
+{
+    foreach (string file in files)
+    {
+        batch.Enqueue<ImportFileJob, string>(file);
+    }
+});
+
+await jobs.ContinueBatchWithAsync<SendImportReportJob, string>(importId, importId);                     // every job succeeded
+await jobs.ContinueBatchWithAsync<AlertImportFailedJob, string>(importId, importId, ContinueWhen.DeadLettered); // at least one did not
+```
+
+- The jobs of a batch are stored all or none, with the transactional enqueue of PostgreSQL, SQL Server and EF Core too.
+- `Succeeded` runs when every job succeeded, `DeadLettered` when at least one was dead-lettered, and `Finished` always.
+- The storage counts each finished job in the same atomic operation that finishes it, so a batch completes exactly once, even with its jobs on several servers.
+- A failed job that is requeued before the batch has completed makes the batch wait for its new run; a completed batch does not change.
+- A batch has 1 to 1,000 jobs, without idempotency keys. Jobs read `JobContext.BatchId`, and continuations `JobContext.ParentBatchId`.
+- Completed batches are kept for `CompletedBatchRetention` (7 days). The dashboard shows every batch with its progress and its jobs.
+
 ## Managing jobs
 ```csharp
 await jobs.RequeueAsync(jobId, reason: "Fixed the SMTP settings");   // a dead-lettered or cancelled job, from its first attempt

@@ -16,6 +16,12 @@ public sealed class ChaosSettings
     /// <summary>The number of server processes that run at the same time.</summary>
     public int ServerCount { get; private set; } = 3;
 
+    /// <summary>The number of jobs in each batch.</summary>
+    public const int BatchSize = 20;
+
+    /// <summary>The number of batches started during the chaos, per storage, each with <see cref="BatchSize"/> jobs.</summary>
+    public int BatchCount { get; private set; } = 10;
+
     public static ChaosSettings Parse(IReadOnlyList<string> args)
     {
         ChaosSettings settings = new ChaosSettings();
@@ -53,6 +59,10 @@ public sealed class ChaosSettings
         {
             JobCount = value;
         }
+        else if (name == "--batches")
+        {
+            BatchCount = value;
+        }
         else if (name == "--servers")
         {
             if (value < 2)
@@ -64,7 +74,7 @@ public sealed class ChaosSettings
         }
         else
         {
-            throw new ArgumentException($"Unknown option '{name}'. Use --seconds, --jobs or --servers.");
+            throw new ArgumentException($"Unknown option '{name}'. Use --seconds, --jobs, --batches or --servers.");
         }
     }
 

@@ -26,6 +26,8 @@ internal static class DashboardEndpoints
         group.MapGet("/", Guard(options, routePrefix, OverviewAsync));
         group.MapGet("/jobs", Guard(options, routePrefix, JobsAsync));
         group.MapGet("/jobs/{id}", Guard(options, routePrefix, JobAsync));
+        group.MapGet("/batches", Guard(options, routePrefix, BatchesAsync));
+        group.MapGet("/batches/{id}", Guard(options, routePrefix, BatchAsync));
         group.MapPost("/jobs/{id}/requeue", GuardAction(options, routePrefix, RequeueAsync));
         group.MapPost("/recurring/{name}/trigger", GuardAction(options, routePrefix, TriggerAsync));
         group.MapPost("/recurring/{name}/pause", GuardAction(options, routePrefix, PauseAsync));
@@ -264,17 +266,11 @@ internal static class DashboardEndpoints
             state = parsed;
         }
 
-        int page = 1;
-        string? pageText = query["page"];
-        if (!string.IsNullOrEmpty(pageText))
+        int? page = ReadPage(context, options);
+        if (!page.HasValue)
         {
-            bool isValidPage = int.TryParse(pageText, NumberStyles.None, CultureInfo.InvariantCulture, out page) && page >= 1;
-            long offset = ((long)page - 1) * options.PageSize;
-            if (!isValidPage || offset > int.MaxValue)
-            {
-                await WriteTextAsync(context, StatusCodes.Status400BadRequest, "The page must be a positive number.").ConfigureAwait(false);
-                return;
-            }
+            await WriteTextAsync(context, StatusCodes.Status400BadRequest, "The page must be a positive number.").ConfigureAwait(false);
+            return;
         }
 
         string? queue = query["queue"];
@@ -291,7 +287,7 @@ internal static class DashboardEndpoints
         {
             State = state,
             Queue = queue,
-            Offset = (page - 1) * options.PageSize,
+            Offset = (page.Value - 1) * options.PageSize,
             Limit = options.PageSize + 1,
         };
         IReadOnlyList<JobRecord> jobs = await storage.ListJobsAsync(jobQuery, cancellationToken).ConfigureAwait(false);
@@ -299,7 +295,7 @@ internal static class DashboardEndpoints
 
         bool hasNextPage = jobs.Count > options.PageSize;
         List<JobRecord> shown = jobs.Take(options.PageSize).ToList();
-        JobListData data = new JobListData(jobQuery, shown, counts, page, hasNextPage);
+        JobListData data = new JobListData(jobQuery, shown, counts, page.Value, hasNextPage);
         await WriteHtmlAsync(context, StatusCodes.Status200OK, pages.Jobs(data)).ConfigureAwait(false);
     }
 
@@ -322,6 +318,83 @@ internal static class DashboardEndpoints
 
         JobDetailData data = new JobDetailData(job, history, continuations);
         await WriteHtmlAsync(context, StatusCodes.Status200OK, pages.Job(data)).ConfigureAwait(false);
+    }
+
+    private static async Task BatchesAsync(HttpContext context, DashboardPages pages, KairoDashboardOptions options)
+    {
+        int? page = ReadPage(context, options);
+        if (!page.HasValue)
+        {
+            await WriteTextAsync(context, StatusCodes.Status400BadRequest, "The page must be a positive number.").ConfigureAwait(false);
+            return;
+        }
+
+        IJobStorage storage = context.RequestServices.GetRequiredService<IJobStorage>();
+
+        // One batch more than a page shows whether an older page exists.
+        BatchQuery batchQuery = new BatchQuery { Offset = (page.Value - 1) * options.PageSize, Limit = options.PageSize + 1 };
+        IReadOnlyList<BatchRecord> batches = await storage.ListBatchesAsync(batchQuery, context.RequestAborted).ConfigureAwait(false);
+
+        bool hasNextPage = batches.Count > options.PageSize;
+        List<BatchRecord> shown = batches.Take(options.PageSize).ToList();
+        BatchListData data = new BatchListData(shown, page.Value, hasNextPage);
+        await WriteHtmlAsync(context, StatusCodes.Status200OK, pages.Batches(data)).ConfigureAwait(false);
+    }
+
+    private static async Task BatchAsync(HttpContext context, DashboardPages pages, KairoDashboardOptions options)
+    {
+        string batchId = (string)context.Request.RouteValues["id"]!;
+        int? page = ReadPage(context, options);
+        if (!page.HasValue)
+        {
+            await WriteTextAsync(context, StatusCodes.Status400BadRequest, "The page must be a positive number.").ConfigureAwait(false);
+            return;
+        }
+
+        IJobStorage storage = context.RequestServices.GetRequiredService<IJobStorage>();
+        CancellationToken cancellationToken = context.RequestAborted;
+
+        BatchRecord? batch = await storage.GetBatchAsync(batchId, cancellationToken).ConfigureAwait(false);
+        if (batch is null)
+        {
+            await WriteTextAsync(context, StatusCodes.Status404NotFound, "No batch has this id.").ConfigureAwait(false);
+            return;
+        }
+
+        JobQuery jobQuery = new JobQuery { BatchId = batchId, Offset = (page.Value - 1) * options.PageSize, Limit = options.PageSize + 1 };
+        IReadOnlyList<JobRecord> jobs = await storage.ListJobsAsync(jobQuery, cancellationToken).ConfigureAwait(false);
+
+        bool hasNextPage = jobs.Count > options.PageSize;
+        List<JobRecord> shown = jobs.Take(options.PageSize).ToList();
+        BatchDetailData data = new BatchDetailData(batch, shown, page.Value, hasNextPage);
+        await WriteHtmlAsync(context, StatusCodes.Status200OK, pages.Batch(data)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The page number in the query string: 1 when there is none, null when it is not a positive number or
+    /// its offset does not fit an int.
+    /// </summary>
+    private static int? ReadPage(HttpContext context, KairoDashboardOptions options)
+    {
+        string? pageText = context.Request.Query["page"];
+        if (string.IsNullOrEmpty(pageText))
+        {
+            return 1;
+        }
+
+        bool isNumber = int.TryParse(pageText, NumberStyles.None, CultureInfo.InvariantCulture, out int page);
+        if (!isNumber || page < 1)
+        {
+            return null;
+        }
+
+        long offset = ((long)page - 1) * options.PageSize;
+        if (offset > int.MaxValue)
+        {
+            return null;
+        }
+
+        return page;
     }
 
     /// <summary>The path that dashboard links start with: the app's path base and the dashboard's route prefix.</summary>

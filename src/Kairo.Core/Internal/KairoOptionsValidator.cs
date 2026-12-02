@@ -48,6 +48,7 @@ internal sealed class KairoOptionsValidator : IValidateOptions<KairoOptions>
         AddErrorIfSetAndNotPositive(errors, options.SucceededJobRetention, nameof(KairoOptions.SucceededJobRetention));
         AddErrorIfSetAndNotPositive(errors, options.CancelledJobRetention, nameof(KairoOptions.CancelledJobRetention));
         AddErrorIfSetAndNotPositive(errors, options.DeadLetteredJobRetention, nameof(KairoOptions.DeadLetteredJobRetention));
+        AddErrorIfSetAndNotPositive(errors, options.CompletedBatchRetention, nameof(KairoOptions.CompletedBatchRetention));
 
         if (options.DefaultMaxAttempts < 1)
         {

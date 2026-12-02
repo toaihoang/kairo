@@ -28,6 +28,7 @@ The repository's [chaos test](https://github.com/toaihoang/kairo/tree/main/chaos
 
 - every job finished and is Succeeded, none dead-lettered;
 - every recurring occurrence ran, and each one was created as exactly one job, even across leader changes;
+- every batch completed with all its jobs succeeded, and its continuation was created once;
 - no server stopped by itself.
 
 PostgreSQL, SQL Server and Redis all pass. In each run, 14 to 29 jobs were interrupted by a kill and finished on another server.

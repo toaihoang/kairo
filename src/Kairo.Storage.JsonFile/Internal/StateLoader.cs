@@ -17,6 +17,7 @@ internal static class StateLoader
         Dictionary<string, RecurringJobRecord> recurringJobs = new Dictionary<string, RecurringJobRecord>(StringComparer.Ordinal);
         Dictionary<string, LockSnapshot> locks = new Dictionary<string, LockSnapshot>(StringComparer.Ordinal);
         Dictionary<string, ServerRecord> servers = new Dictionary<string, ServerRecord>(StringComparer.Ordinal);
+        Dictionary<string, BatchRecord> batches = new Dictionary<string, BatchRecord>(StringComparer.Ordinal);
 
         long generation = 0;
         if (File.Exists(snapshotPath))
@@ -47,12 +48,20 @@ internal static class StateLoader
             {
                 servers[server.Id] = server;
             }
+
+            if (snapshot.Batches is not null)
+            {
+                foreach (BatchRecord batch in snapshot.Batches)
+                {
+                    batches[batch.Id] = batch;
+                }
+            }
         }
 
         JournalReadResult journal = ReadJournal(journalPath, generation);
         foreach (JournalEntry entry in journal.Entries)
         {
-            Apply(entry, jobs, history, recurringJobs, locks, servers);
+            Apply(entry, jobs, history, recurringJobs, locks, servers, batches);
         }
 
         Dictionary<string, IReadOnlyList<JobHistoryEntry>> readOnlyHistory = new Dictionary<string, IReadOnlyList<JobHistoryEntry>>(StringComparer.Ordinal);
@@ -66,7 +75,8 @@ internal static class StateLoader
             readOnlyHistory,
             recurringJobs.Values.ToArray(),
             locks.Values.ToArray(),
-            servers.Values.ToArray());
+            servers.Values.ToArray(),
+            batches.Values.ToArray());
         return new LoadedState(state, generation, journal.IsCurrent, journal.ValidLength, journal.Entries.Count);
     }
 
@@ -172,7 +182,8 @@ internal static class StateLoader
         Dictionary<string, List<JobHistoryEntry>> history,
         Dictionary<string, RecurringJobRecord> recurringJobs,
         Dictionary<string, LockSnapshot> locks,
-        Dictionary<string, ServerRecord> servers)
+        Dictionary<string, ServerRecord> servers,
+        Dictionary<string, BatchRecord> batches)
     {
         switch (entry.Kind)
         {
@@ -212,6 +223,13 @@ internal static class StateLoader
                 break;
             case JournalEntryKind.ServerRemoved:
                 servers.Remove(Required(entry.Id, entry));
+                break;
+            case JournalEntryKind.BatchChanged:
+                BatchRecord batch = Required(entry.Batch, entry);
+                batches[batch.Id] = batch;
+                break;
+            case JournalEntryKind.BatchDeleted:
+                batches.Remove(Required(entry.Id, entry));
                 break;
             default:
                 throw new InvalidDataException($"The Kairo journal has an unexpected {entry.Kind} line.");

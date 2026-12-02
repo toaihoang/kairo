@@ -80,8 +80,9 @@ internal static class SqlServerMigrator
     /// The migrations after <paramref name="fromVersion"/> as one script for a DBA: a single batch in one
     /// transaction (unless <paramref name="inTransaction"/> is false), with XACT_ABORT on, so any error rolls
     /// everything back. Running it twice fails on the version insert and changes nothing.
+    /// <paramref name="toVersion"/> stops at an older version, for the tests of upgrades.
     /// </summary>
-    public static string GenerateScript(string schema, int fromVersion, bool inTransaction)
+    public static string GenerateScript(string schema, int fromVersion, bool inTransaction, int toVersion = int.MaxValue)
     {
         List<Migration> migrations = LoadMigrations();
         StringBuilder script = new StringBuilder();
@@ -98,7 +99,7 @@ internal static class SqlServerMigrator
 
         foreach (Migration migration in migrations)
         {
-            if (migration.Version <= fromVersion)
+            if (migration.Version <= fromVersion || migration.Version > toVersion)
             {
                 continue;
             }

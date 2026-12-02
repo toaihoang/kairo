@@ -56,18 +56,27 @@ public static class ContinuationRules
     }
 
     /// <summary>
-    /// Checks a new job: a continuation is <see cref="JobState.Awaiting"/> with a parent, and any other
-    /// new job is <see cref="JobState.Scheduled"/> or <see cref="JobState.Enqueued"/> without one.
+    /// Checks a new job: a continuation is <see cref="JobState.Awaiting"/> with one parent, a job or a batch, and
+    /// any other new job is <see cref="JobState.Scheduled"/> or <see cref="JobState.Enqueued"/> without one.
+    /// The jobs of a batch are stored with <see cref="IJobStorage.CreateBatchAsync"/> only (see
+    /// <see cref="BatchRules.ValidateNewBatch"/>), so a job here has no <see cref="JobRecord.BatchId"/>.
     /// </summary>
     public static void ValidateNewJob(JobRecord job)
     {
         ArgumentNullException.ThrowIfNull(job);
 
+        if (job.BatchId is not null)
+        {
+            throw new ArgumentException("A job of a batch is created with its batch, by CreateBatchAsync.", nameof(job));
+        }
+
+        bool hasParentJob = !string.IsNullOrEmpty(job.ParentJobId);
+        bool hasParentBatch = !string.IsNullOrEmpty(job.ParentBatchId);
         if (job.State == JobState.Awaiting)
         {
-            if (string.IsNullOrEmpty(job.ParentJobId))
+            if (hasParentJob == hasParentBatch)
             {
-                throw new ArgumentException("An Awaiting job needs a ParentJobId.", nameof(job));
+                throw new ArgumentException("An Awaiting job needs either a ParentJobId or a ParentBatchId.", nameof(job));
             }
 
             return;
@@ -78,9 +87,9 @@ public static class ContinuationRules
             throw new ArgumentException($"A new job must be Scheduled, Enqueued or Awaiting, not {job.State}.", nameof(job));
         }
 
-        if (job.ParentJobId is not null)
+        if (job.ParentJobId is not null || job.ParentBatchId is not null)
         {
-            throw new ArgumentException("A job with a ParentJobId must be created in the Awaiting state.", nameof(job));
+            throw new ArgumentException("A job with a parent must be created in the Awaiting state.", nameof(job));
         }
     }
 

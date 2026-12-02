@@ -15,6 +15,8 @@ internal enum JournalEntryKind
     LockRemoved,
     ServerChanged,
     ServerRemoved,
+    BatchChanged,
+    BatchDeleted,
 }
 
 /// <summary>
@@ -27,7 +29,7 @@ internal sealed record JournalEntry
 
     public long? Generation { get; init; }
 
-    /// <summary>The job id of a deletion or a history entry, the lock name or the server id of a removal.</summary>
+    /// <summary>The job id of a deletion or a history entry, the lock name, server id or batch id of a removal.</summary>
     public string? Id { get; init; }
 
     public JobRecord? Job { get; init; }
@@ -39,6 +41,8 @@ internal sealed record JournalEntry
     public LockSnapshot? Lock { get; init; }
 
     public ServerRecord? Server { get; init; }
+
+    public BatchRecord? Batch { get; init; }
 }
 
 /// <summary>The snapshot file: every record, and the generation that journal headers must match.</summary>
@@ -59,6 +63,9 @@ internal sealed record SnapshotDocument
     public required IReadOnlyList<LockSnapshot> Locks { get; init; }
 
     public required IReadOnlyList<ServerRecord> Servers { get; init; }
+
+    /// <summary>Missing in files written before batches existed.</summary>
+    public IReadOnlyList<BatchRecord>? Batches { get; init; }
 }
 
 /// <summary>

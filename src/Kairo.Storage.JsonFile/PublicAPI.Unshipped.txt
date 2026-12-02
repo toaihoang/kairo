@@ -35,3 +35,7 @@ Kairo.Storage.JsonFile.JsonFileStorageOptions.JsonFileStorageOptions() -> void
 Kairo.Storage.JsonFile.JsonFileStorageOptions.Path.get -> string?
 Kairo.Storage.JsonFile.JsonFileStorageOptions.Path.set -> void
 static Kairo.JsonFileKairoBuilderExtensions.UseJsonFileStorage(this Kairo.KairoBuilder! builder, string! path, System.Action<Kairo.Storage.JsonFile.JsonFileStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
+Kairo.Storage.JsonFile.JsonFileJobStorage.CreateBatchAsync(Kairo.Storage.BatchRecord! batch, System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.JsonFile.JsonFileJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!

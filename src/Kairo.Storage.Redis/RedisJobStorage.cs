@@ -17,6 +17,8 @@ public sealed class RedisJobStorage : IJobStorage, IDisposable
 {
     private const string DuplicateIdError = "KAIRO_DUPLICATE_ID";
     private const string ParentNotFoundError = "KAIRO_PARENT_NOT_FOUND";
+    private const string BatchNotFoundError = "KAIRO_BATCH_NOT_FOUND";
+    private const string DuplicateBatchError = "KAIRO_DUPLICATE_BATCH";
 
     private readonly IConnectionMultiplexer _multiplexer;
     private readonly bool _ownsMultiplexer;
@@ -369,6 +371,7 @@ public sealed class RedisJobStorage : IJobStorage, IDisposable
             state,
             query.Queue ?? string.Empty,
             query.ParentJobId ?? string.Empty,
+            query.BatchId ?? string.Empty,
             query.Offset,
             query.Limit,
         };
@@ -416,6 +419,70 @@ public sealed class RedisJobStorage : IJobStorage, IDisposable
     {
         List<RedisValue> arguments = new List<RedisValue> { name, RedisRecords.Flag(isPaused), RedisRecords.ToMicroseconds(now) };
         return (int)await RunAsync(RedisScripts.SetRecurringPaused, arguments).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    public async Task CreateBatchAsync(BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
+    {
+        BatchRules.ValidateNewBatch(batch, jobs);
+
+        List<RedisValue> arguments = new List<RedisValue>
+        {
+            batch.Id,
+            RedisRecords.ToMicroseconds(batch.CreatedAt),
+            batch.JobCount,
+            jobs.Count,
+        };
+        foreach (JobRecord job in jobs)
+        {
+            RedisRecords.AddJobFields(arguments, job);
+        }
+
+        await RunAsync(RedisScripts.CreateBatch, arguments).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<BatchRecord?> GetBatchAsync(string batchId, CancellationToken cancellationToken)
+    {
+        HashEntry[] entries = await _database.HashGetAllAsync(Prefix + "batch:" + batchId).ConfigureAwait(false);
+        if (entries.Length == 0)
+        {
+            return null;
+        }
+
+        return RedisRecords.ReadBatch(Flatten(entries));
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<BatchRecord>> ListBatchesAsync(BatchQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        query.Validate();
+
+        // Newest first; batches created at the same time come by id, descending, as Redis orders equal scores.
+        RedisValue[] batchIds = await _database.SortedSetRangeByRankAsync(Prefix + "batches", query.Offset, query.Offset + query.Limit - 1, Order.Descending).ConfigureAwait(false);
+
+        // A batch deleted between the two reads is left out of the page.
+        List<BatchRecord> batches = new List<BatchRecord>();
+        foreach (RedisValue batchId in batchIds)
+        {
+            BatchRecord? batch = await GetBatchAsync(batchId.ToString(), cancellationToken).ConfigureAwait(false);
+            if (batch is not null)
+            {
+                batches.Add(batch);
+            }
+        }
+
+        return batches;
+    }
+
+    /// <inheritdoc/>
+    public async Task<int> DeleteFinishedBatchesAsync(DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+
+        List<RedisValue> arguments = new List<RedisValue> { RedisRecords.ToMicroseconds(completedBefore), maxCount };
+        return (int)await RunAsync(RedisScripts.DeleteFinishedBatches, arguments).ConfigureAwait(false);
     }
 
     /// <summary>Closes the connection, when the storage created it.</summary>
@@ -485,6 +552,14 @@ public sealed class RedisJobStorage : IJobStorage, IDisposable
         catch (RedisServerException ex) when (ex.Message.Contains(ParentNotFoundError, StringComparison.Ordinal))
         {
             throw new ArgumentException("The parent job was not found.", ex);
+        }
+        catch (RedisServerException ex) when (ex.Message.Contains(BatchNotFoundError, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("The parent batch was not found.", ex);
+        }
+        catch (RedisServerException ex) when (ex.Message.Contains(DuplicateBatchError, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("A batch with this id already exists.", ex);
         }
     }
 }

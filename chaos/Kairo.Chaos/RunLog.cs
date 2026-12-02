@@ -12,6 +12,7 @@ public sealed class RunLog : IDisposable
 {
     public const string JobKind = "job";
     public const string TickKind = "tick";
+    public const string BatchDoneKind = "batch";
 
     private readonly Lock _lock = new Lock();
     private readonly FileStream _stream;
@@ -32,6 +33,12 @@ public sealed class RunLog : IDisposable
     public void WriteTickRun(JobContext context)
     {
         Write(TickKind, context.ScheduledAt.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture), context);
+    }
+
+    /// <summary>Line: batch, the batch's number, job id of its continuation, attempt.</summary>
+    public void WriteBatchDoneRun(int batchNumber, JobContext context)
+    {
+        Write(BatchDoneKind, batchNumber.ToString(CultureInfo.InvariantCulture), context);
     }
 
     public void Dispose()
@@ -58,7 +65,7 @@ public sealed class RunRecord
 {
     public required string Kind { get; init; }
 
-    /// <summary>The job's number, or the tick's occurrence in Unix milliseconds.</summary>
+    /// <summary>The job's number, the tick's occurrence in Unix milliseconds, or the batch's number.</summary>
     public required long Key { get; init; }
 
     public required string JobId { get; init; }

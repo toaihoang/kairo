@@ -23,13 +23,14 @@ public sealed class ChaosWindow
 /// <list type="bullet">
 /// <item>every job ran at least once and is Succeeded in storage, none dead-lettered (at-least-once delivery);</item>
 /// <item>every recurring occurrence in the checked window ran, and each occurrence was created as exactly one job;</item>
+/// <item>every batch completed with all its jobs succeeded, and its continuation ran, created as exactly one job;</item>
 /// <item>no server stopped by itself.</item>
 /// </list>
 /// Running a job again after its server died is allowed: that is what at-least-once means. It is counted, not failed.
 /// </summary>
 public static class ChaosVerifier
 {
-    public static ChaosResult Verify(string storage, ChaosWindow window, List<RunRecord> runs, IReadOnlyList<JobCount> counts, ServerFleet fleet)
+    public static ChaosResult Verify(string storage, ChaosWindow window, List<RunRecord> runs, IReadOnlyList<JobCount> counts, List<BatchRecord?> batches, ServerFleet fleet)
     {
         ChaosResult result = new ChaosResult
         {
@@ -50,6 +51,7 @@ public static class ChaosVerifier
 
         CheckJobs(window, runs, counts, result);
         CheckTicks(window, runs, result);
+        CheckBatches(runs, batches, result);
         return result;
     }
 
@@ -178,6 +180,50 @@ public static class ChaosVerifier
         result.TickRunsAgain = tickRuns - jobIdsByOccurrence.Count;
     }
 
+    /// <summary>Batch number i is batches[i]; its continuation logs that number.</summary>
+    private static void CheckBatches(List<RunRecord> runs, List<BatchRecord?> batches, ChaosResult result)
+    {
+        Dictionary<long, HashSet<string>> continuationIdsByBatch = new Dictionary<long, HashSet<string>>();
+        foreach (RunRecord run in runs)
+        {
+            if (run.Kind == RunLog.BatchDoneKind)
+            {
+                AddJobId(continuationIdsByBatch, run.Key, run.JobId);
+            }
+        }
+
+        result.BatchCount = batches.Count;
+        for (int number = 0; number < batches.Count; number++)
+        {
+            BatchRecord? batch = batches[number];
+            if (batch is null)
+            {
+                result.Failures.Add($"Batch {number} is missing from the storage.");
+                continue;
+            }
+
+            bool allSucceeded = batch.CompletedAt.HasValue && batch.SucceededCount == batch.JobCount && batch.FailedCount == 0;
+            if (allSucceeded)
+            {
+                result.BatchesCompleted++;
+            }
+            else
+            {
+                result.Failures.Add($"Batch {number} did not complete with every job succeeded: {batch.SucceededCount} succeeded, {batch.FailedCount} failed of {batch.JobCount}.");
+            }
+
+            HashSet<string>? continuationIds;
+            if (!continuationIdsByBatch.TryGetValue(number, out continuationIds))
+            {
+                result.Failures.Add($"The continuation of batch {number} never ran.");
+            }
+            else if (continuationIds.Count > 1)
+            {
+                result.Failures.Add($"The continuation of batch {number} ran as {continuationIds.Count} different jobs.");
+            }
+        }
+    }
+
     private static void AddJobId(Dictionary<long, HashSet<string>> jobIds, long key, string jobId)
     {
         HashSet<string>? ids;
@@ -226,6 +272,10 @@ public sealed class ChaosResult
 
     public int TickRunsAgain { get; set; }
 
+    public int BatchCount { get; set; }
+
+    public int BatchesCompleted { get; set; }
+
     public List<string> Failures { get; } = new List<string>();
 
     public bool Passed => Failures.Count == 0;
@@ -235,6 +285,7 @@ public sealed class ChaosResult
         Console.WriteLine($"  Kills: {KillCount}, of which {LeaderKillCount} of the leader.");
         Console.WriteLine($"  Jobs: {JobsSucceeded} succeeded in storage; {JobsRecovered} finished on another attempt after a kill (highest attempt {MaxJobAttempt}); {JobRunsAgain} finished runs repeated.");
         Console.WriteLine($"  Recurring: {TicksChecked} occurrences checked, {TicksMissed} missed; {TicksRecovered} finished on another attempt after a kill; {TickRunsAgain} finished runs repeated.");
+        Console.WriteLine($"  Batches: {BatchesCompleted} of {BatchCount} completed with every job succeeded.");
         foreach (string failure in Failures)
         {
             Console.WriteLine("  FAIL: " + failure);

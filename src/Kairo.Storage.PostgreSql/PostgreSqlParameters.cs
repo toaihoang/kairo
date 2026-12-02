@@ -20,6 +20,38 @@ internal static class PostgreSqlParameters
         Add(command, name, NpgsqlDbType.Array | NpgsqlDbType.Text, array);
     }
 
+    /// <summary>A text array whose items may be null.</summary>
+    public static void AddNullableTextArray(NpgsqlCommand command, string name, string?[] values)
+    {
+        Add(command, name, NpgsqlDbType.Array | NpgsqlDbType.Text, values);
+    }
+
+    public static void AddIntegerArray(NpgsqlCommand command, string name, int[] values)
+    {
+        Add(command, name, NpgsqlDbType.Array | NpgsqlDbType.Integer, values);
+    }
+
+    public static void AddSmallIntArray(NpgsqlCommand command, string name, short[] values)
+    {
+        Add(command, name, NpgsqlDbType.Array | NpgsqlDbType.Smallint, values);
+    }
+
+    /// <summary>A timestamptz array whose items may be null; every time is converted to UTC, as in <see cref="AddTime"/>.</summary>
+    public static void AddTimeArray(NpgsqlCommand command, string name, DateTimeOffset?[] values)
+    {
+        DateTimeOffset?[] utcValues = new DateTimeOffset?[values.Length];
+        for (int index = 0; index < values.Length; index++)
+        {
+            DateTimeOffset? value = values[index];
+            if (value.HasValue)
+            {
+                utcValues[index] = value.Value.ToUniversalTime();
+            }
+        }
+
+        Add(command, name, NpgsqlDbType.Array | NpgsqlDbType.TimestampTz, utcValues);
+    }
+
     public static void AddInteger(NpgsqlCommand command, string name, int value)
     {
         Add(command, name, NpgsqlDbType.Integer, value);

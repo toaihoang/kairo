@@ -213,6 +213,14 @@ public sealed class JsonFileStorageTests : IDisposable
             HeartbeatAt = s_now,
         };
         await storage.HeartbeatAsync(server, CancellationToken.None);
+
+        BatchRecord batch = new BatchRecord { Id = "batch", CreatedAt = s_now, JobCount = 2 };
+        JobRecord[] batchJobs = new[] { NewJob("batch-a", queue: "batch-a") with { BatchId = "batch" }, NewJob("batch-b", queue: "batch-b") with { BatchId = "batch" } };
+        await storage.CreateBatchAsync(batch, batchJobs, CancellationToken.None);
+        JobRecord report = NewJob("batch-report") with { State = JobState.Awaiting, ParentBatchId = "batch" };
+        await storage.CreateAsync(report, CancellationToken.None);
+        await storage.AcquireAsync(Request(queue: "batch-a"), CancellationToken.None);
+        await storage.TransitionAsync(new JobTransition { JobId = "batch-a", Owner = "worker", NewState = JobState.Succeeded, Now = s_now }, CancellationToken.None);
     }
 
     private static async Task AssertEveryKindOfRecordAsync(JsonFileJobStorage storage)
@@ -242,6 +250,16 @@ public sealed class JsonFileStorageTests : IDisposable
         Assert.Equal("waiting", Assert.Single(await storage.AcquireAsync(Request(), CancellationToken.None)).Id);
         await storage.TransitionAsync(new JobTransition { JobId = "taken", Owner = "worker", NewState = JobState.Succeeded, Now = s_now }, CancellationToken.None);
         Assert.Equal(JobState.Enqueued, (await storage.GetAsync("continuation", CancellationToken.None))!.State);
+
+        // The batch keeps its count, and its continuation is resolved when the last job finishes.
+        BatchRecord batch = (await storage.GetBatchAsync("batch", CancellationToken.None))!;
+        Assert.Equal(1, batch.SucceededCount);
+        Assert.Null(batch.CompletedAt);
+        Assert.Equal(JobState.Awaiting, (await storage.GetAsync("batch-report", CancellationToken.None))!.State);
+        await storage.AcquireAsync(Request(queue: "batch-b"), CancellationToken.None);
+        await storage.TransitionAsync(new JobTransition { JobId = "batch-b", Owner = "worker", NewState = JobState.Succeeded, Now = s_now }, CancellationToken.None);
+        Assert.Equal(s_now, (await storage.GetBatchAsync("batch", CancellationToken.None))!.CompletedAt);
+        Assert.Equal(JobState.Enqueued, (await storage.GetAsync("batch-report", CancellationToken.None))!.State);
     }
 
     private static JobRecord NewJob(string id, string queue = KairoOptions.DefaultQueue)

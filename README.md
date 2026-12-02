@@ -108,6 +108,29 @@ await jobs.ContinueWithAsync<ArchiveOrderJob, OrderId>(invoiceJob, orderId, Cont
 - **Safe against races.** Creating a continuation and finishing its parent are atomic with each other in every storage, so a continuation is never left waiting for a parent that has already finished. With PostgreSQL, the continuation's transaction locks the parent's row until it commits.
 - The job can read its parent's id from `JobContext.ParentJobId`.
 
+## Batches
+A batch is a group of jobs that is created at once and finishes when its last job has finished. A continuation of the batch runs after that:
+
+```csharp
+string importId = await jobs.StartBatchAsync(batch =>
+{
+    foreach (string file in files)
+    {
+        batch.Enqueue<ImportFileJob, string>(file);
+    }
+});
+
+await jobs.ContinueBatchWithAsync<SendImportReportJob, string>(importId, importId);                     // every job succeeded
+await jobs.ContinueBatchWithAsync<AlertImportFailedJob, string>(importId, importId, ContinueWhen.DeadLettered); // at least one did not
+```
+
+- **All or nothing.** The jobs of a batch are stored in one atomic operation, with the transactional enqueue of PostgreSQL, SQL Server and EF Core too.
+- **The condition decides,** as for a job: `Succeeded` runs when every job of the batch succeeded, `DeadLettered` when at least one was dead-lettered, and `Finished` always. A batch continuation can have continuations of its own.
+- **Counted in storage.** Each job that finishes is counted in the same atomic operation that finishes it, so a batch completes exactly once, even when its jobs finish on several servers at the same time.
+- **Requeued jobs.** Running a failed job again before the batch has completed makes the batch wait for that job's new run. After the batch has completed, it does not change.
+- **Limits:** from 1 to 1,000 jobs per batch, no idempotency keys on them, and no jobs added later. A job can read its batch from `JobContext.BatchId`, and a batch continuation from `JobContext.ParentBatchId`.
+- **Retention:** a completed batch is kept for `CompletedBatchRetention` (7 days); its jobs follow their own retention.
+
 A job is a class from dependency injection; a new scope is created for every run:
 
 ```csharp
@@ -317,6 +340,7 @@ Finished jobs are deleted with their history once they are older than their rete
 | `SucceededJobRetention` | 1 day | Succeeded jobs |
 | `CancelledJobRetention` | 1 day | Cancelled jobs, such as continuations whose condition was not met |
 | `DeadLetteredJobRetention` | 30 days | Dead-lettered jobs, kept longer so their errors can be looked into |
+| `CompletedBatchRetention` | 7 days | Completed batches; continuations of a batch can be created until it is deleted |
 
 - **Keep forever:** set an option to `null` in code (`options.DeadLetteredJobRetention = null`). Configuration binding cannot set `null`, so use a very long retention there, such as `"36500.00:00:00"`.
 - **Who deletes:** the leader, every `CleanupInterval` (5 minutes), in batches of 1,000.
@@ -368,7 +392,8 @@ app.MapKairoDashboard("/kairo");
 
 - **Overview:** job counts per state and queue (every count links to its jobs), the servers with their heartbeats and leader, and the recurring jobs.
 - **Jobs:** the jobs of a state and queue, newest first, page by page.
-- **Job:** every field, the last error with its stack trace, the full history, the parent job and the continuations.
+- **Job:** every field, the last error with its stack trace, the full history, the parent job or batch and the continuations.
+- **Batches:** every batch with its progress (succeeded, failed, left), and each batch with its jobs.
 - **Actions:** *Run again* on dead-lettered and cancelled jobs; *Run now*, *Pause* and *Resume* on recurring jobs. The job history records who requeued a job when the user is signed in. Set `ReadOnly = true` to remove the actions.
 
 It is safe by default:
@@ -389,7 +414,7 @@ It is safe by default:
 Options: `LocalRequestsOnly`, `ReadOnly`, `ShowPayloads`, `PageSize` (50, at most 200), `RefreshInterval` (the overview reloads every 10 seconds; `TimeSpan.Zero` turns it off) and `Title`.
 
 ## Writing a storage provider
-Implement `IJobStorage` (jobs, continuations, recurring jobs, locks, the server registry, listing and retention; `ContinuationRules` holds the shared continuation logic), then run the shared conformance tests from `Kairo.Storage.Testing` against it:
+Implement `IJobStorage` (jobs, continuations, batches, recurring jobs, locks, the server registry, listing and retention; `ContinuationRules` and `BatchRules` hold the shared logic), then run the shared conformance tests from `Kairo.Storage.Testing` against it:
 
 ```csharp
 public class MyStorageConformanceTests : JobStorageConformanceTests

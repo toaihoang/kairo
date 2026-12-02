@@ -70,6 +70,12 @@ public sealed class KairoOptions
     public TimeSpan? DeadLetteredJobRetention { get; set; } = TimeSpan.FromDays(30);
 
     /// <summary>
+    /// How long a completed batch is kept after its last job finished; <see langword="null"/> keeps it forever.
+    /// Continuations of the batch can be created until it is deleted. Its jobs follow their own retention.
+    /// </summary>
+    public TimeSpan? CompletedBatchRetention { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>
     /// How often the leader deletes the finished jobs that are past their retention. Retention applies to the
     /// whole storage: when several applications share one, the shortest retention of their leaders wins.
     /// </summary>

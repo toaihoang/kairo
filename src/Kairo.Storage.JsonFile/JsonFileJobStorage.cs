@@ -193,6 +193,30 @@ public sealed class JsonFileJobStorage : IJobStorage, IAsyncDisposable, IDisposa
         return WriteAsync(_records.SetRecurringPausedAsync(name, isPaused, now, cancellationToken));
     }
 
+    /// <inheritdoc/>
+    public Task CreateBatchAsync(BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
+    {
+        return WriteAsync(_records.CreateBatchAsync(batch, jobs, cancellationToken));
+    }
+
+    /// <inheritdoc/>
+    public Task<BatchRecord?> GetBatchAsync(string batchId, CancellationToken cancellationToken)
+    {
+        return _records.GetBatchAsync(batchId, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<BatchRecord>> ListBatchesAsync(BatchQuery query, CancellationToken cancellationToken)
+    {
+        return _records.ListBatchesAsync(query, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<int> DeleteFinishedBatchesAsync(DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
+    {
+        return WriteAsync(_records.DeleteFinishedBatchesAsync(completedBefore, maxCount, cancellationToken));
+    }
+
     /// <summary>Writes every record to a new snapshot and empties the journal now.</summary>
     public Task CompactAsync()
     {

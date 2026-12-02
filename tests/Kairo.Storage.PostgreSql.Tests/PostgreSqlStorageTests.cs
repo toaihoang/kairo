@@ -163,6 +163,40 @@ public class PostgreSqlStorageTests
         Assert.Equal(commit, job is not null);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnlistedTransaction_KeepsTheBatch_OnlyWhenItCommits(bool commit)
+    {
+        await using PostgreSqlJobStorage storage = _fixture.CreateStorage();
+        await using NpgsqlConnection connection = await storage.DataSource.OpenConnectionAsync();
+        await storage.EnsureSchemaAsync(CancellationToken.None);
+        BatchRecord batch = new BatchRecord { Id = "batch", CreatedAt = DateTimeOffset.UtcNow, JobCount = 2 };
+        JobRecord[] jobs = new[] { NewJob("first") with { BatchId = "batch" }, NewJob("second") with { BatchId = "batch" } };
+
+        await using (NpgsqlTransaction transaction = await connection.BeginTransactionAsync())
+        {
+            using (KairoPostgreSql.EnlistTransaction(transaction))
+            {
+                await storage.CreateBatchAsync(batch, jobs, CancellationToken.None);
+            }
+
+            Assert.Null(await storage.GetBatchAsync("batch", CancellationToken.None));
+            if (commit)
+            {
+                await transaction.CommitAsync();
+            }
+            else
+            {
+                await transaction.RollbackAsync();
+            }
+        }
+
+        Assert.Equal(commit, await storage.GetBatchAsync("batch", CancellationToken.None) is not null);
+        Assert.Equal(commit, await storage.GetAsync("first", CancellationToken.None) is not null);
+        Assert.Equal(commit, await storage.GetAsync("second", CancellationToken.None) is not null);
+    }
+
     [Fact]
     public async Task JobClient_RunsJobsThroughPostgreSql_WithRetries()
     {

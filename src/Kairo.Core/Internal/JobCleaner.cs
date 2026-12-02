@@ -5,7 +5,7 @@ namespace Kairo.Internal;
 
 /// <summary>
 /// Deletes finished jobs that are past their retention (<see cref="KairoOptions.SucceededJobRetention"/> and
-/// the others). Only the leader cleans, every <see cref="KairoOptions.CleanupInterval"/>, in batches, so that
+/// the others), and completed batches past <see cref="KairoOptions.CompletedBatchRetention"/>. Only the leader cleans, every <see cref="KairoOptions.CleanupInterval"/>, in batches, so that
 /// a large backlog never holds the storage for long.
 /// </summary>
 internal sealed class JobCleaner
@@ -67,7 +67,10 @@ internal sealed class JobCleaner
         }
     }
 
-    /// <summary>One cleanup run over every finished state that has a retention. Returns the number of deleted jobs.</summary>
+    /// <summary>
+    /// One cleanup run over every finished state that has a retention, and over completed batches.
+    /// Returns the number of deleted jobs.
+    /// </summary>
     public async Task<int> CleanUpAsync(CancellationToken cancellationToken)
     {
         KairoOptions options = _server.Options;
@@ -77,6 +80,7 @@ internal sealed class JobCleaner
             deleted += await CleanUpAsync(JobState.Succeeded, options.SucceededJobRetention, cancellationToken).ConfigureAwait(false);
             deleted += await CleanUpAsync(JobState.Cancelled, options.CancelledJobRetention, cancellationToken).ConfigureAwait(false);
             deleted += await CleanUpAsync(JobState.DeadLettered, options.DeadLetteredJobRetention, cancellationToken).ConfigureAwait(false);
+            await CleanUpBatchesAsync(options.CompletedBatchRetention, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -118,5 +122,30 @@ internal sealed class JobCleaner
         }
 
         return deleted;
+    }
+
+    private async Task CleanUpBatchesAsync(TimeSpan? retention, CancellationToken cancellationToken)
+    {
+        if (!retention.HasValue)
+        {
+            return;
+        }
+
+        DateTimeOffset completedBefore = _timeProvider.GetUtcNow() - retention.Value;
+        int deleted = 0;
+        for (int batch = 0; batch < MaxBatchesPerRun; batch++)
+        {
+            int deletedInBatch = await _storage.DeleteFinishedBatchesAsync(completedBefore, BatchSize, cancellationToken).ConfigureAwait(false);
+            deleted += deletedInBatch;
+            if (deletedInBatch < BatchSize)
+            {
+                break;
+            }
+        }
+
+        if (deleted > 0)
+        {
+            Log.BatchesDeleted(_logger, deleted, retention.Value);
+        }
     }
 }

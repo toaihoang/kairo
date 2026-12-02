@@ -144,8 +144,8 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         if (!transition.NewState.IsTerminal())
         {
-            string? queue = await UpdateTransitionedJobAsync(connection, transaction: null, transition, completedAt, cancellationToken).ConfigureAwait(false);
-            if (queue is null)
+            TransitionedJob? job = await UpdateTransitionedJobAsync(connection, transaction: null, transition, completedAt, cancellationToken).ConfigureAwait(false);
+            if (job is null)
             {
                 // Not processing, or owned by another worker.
                 return false;
@@ -154,22 +154,28 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
             // A job given back (for example on shutdown) can run on another server at once.
             if (transition.NewState == JobState.Enqueued)
             {
-                await NotifyAsync(connection, transaction: null, queue, cancellationToken).ConfigureAwait(false);
+                await NotifyAsync(connection, transaction: null, job.Queue, cancellationToken).ConfigureAwait(false);
             }
 
             return true;
         }
 
-        // A finished job and its continuations change together. Two statements, not one: the first waits
-        // for the row lock of a continuation being created, and the second, with a new snapshot, sees it.
+        // A finished job, its continuations and its batch change together. Separate statements, not one: each
+        // waits for the row lock of a continuation being created, and the next, with a new snapshot, sees it.
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        string? finishedQueue = await UpdateTransitionedJobAsync(connection, transaction, transition, completedAt, cancellationToken).ConfigureAwait(false);
-        if (finishedQueue is null)
+        TransitionedJob? finished = await UpdateTransitionedJobAsync(connection, transaction, transition, completedAt, cancellationToken).ConfigureAwait(false);
+        if (finished is null)
         {
             return false;
         }
 
-        await ResolveContinuationsAsync(connection, transaction, transition.JobId, transition.NewState, transition.Now, cancellationToken).ConfigureAwait(false);
+        List<string> parentIds = new List<string> { transition.JobId };
+        await ResolveContinuationsAsync(connection, transaction, parentIds, transition.NewState, transition.Now, cancellationToken).ConfigureAwait(false);
+        if (finished.BatchId is not null)
+        {
+            await CountFinishedBatchJobAsync(connection, transaction, finished.BatchId, transition.NewState, transition.Now, cancellationToken).ConfigureAwait(false);
+        }
+
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return true;
     }
@@ -467,6 +473,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         PostgreSqlParameters.AddNullableSmallInt(command, "state", (int?)query.State);
         PostgreSqlParameters.AddText(command, "queue", query.Queue);
         PostgreSqlParameters.AddText(command, "parent_job_id", query.ParentJobId);
+        PostgreSqlParameters.AddText(command, "batch_id", query.BatchId);
         PostgreSqlParameters.AddInteger(command, "offset", query.Offset);
         PostgreSqlParameters.AddInteger(command, "limit", query.Limit);
 
@@ -536,6 +543,79 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         PostgreSqlParameters.AddBoolean(command, "is_paused", isPaused);
         PostgreSqlParameters.AddTime(command, "updated_at", now);
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+    }
+
+    /// <inheritdoc/>
+    public async Task CreateBatchAsync(BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
+    {
+        BatchRules.ValidateNewBatch(batch, jobs);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        // Inside KairoPostgreSql.EnlistTransaction, the batch is written with the app's transaction.
+        NpgsqlTransaction? enlisted = KairoPostgreSql.CurrentTransaction;
+        if (enlisted is not null)
+        {
+            await InsertBatchAsync(GetConnection(enlisted), enlisted, batch, jobs, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await InsertBatchAsync(connection, transaction, batch, jobs, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<BatchRecord?> GetBatchAsync(string batchId, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.GetBatch, connection);
+        PostgreSqlParameters.AddText(command, "id", batchId);
+
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return PostgreSqlRecordReader.ReadBatch(reader);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<BatchRecord>> ListBatchesAsync(BatchQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        query.Validate();
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.ListBatches, connection);
+        PostgreSqlParameters.AddInteger(command, "offset", query.Offset);
+        PostgreSqlParameters.AddInteger(command, "limit", query.Limit);
+
+        List<BatchRecord> batches = new List<BatchRecord>();
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            batches.Add(PostgreSqlRecordReader.ReadBatch(reader));
+        }
+
+        return batches;
+    }
+
+    /// <inheritdoc/>
+    public async Task<int> DeleteFinishedBatchesAsync(DateTimeOffset completedBefore, int maxCount, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.DeleteFinishedBatches, connection);
+        PostgreSqlParameters.AddTime(command, "completed_before", completedBefore);
+        PostgreSqlParameters.AddInteger(command, "max_count", maxCount);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -617,8 +697,8 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         ContinuationRules.ValidateNewJob(job);
     }
 
-    /// <summary>Updates the job of a transition, and returns its queue, or null when the owner no longer owns it.</summary>
-    private async Task<string?> UpdateTransitionedJobAsync(
+    /// <summary>Updates the job of a transition, and returns its queue and batch, or null when the owner no longer owns it.</summary>
+    private async Task<TransitionedJob?> UpdateTransitionedJobAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction? transaction,
         JobTransition transition,
@@ -636,8 +716,191 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         PostgreSqlParameters.AddText(command, "reason", transition.Reason);
         AddErrorParameters(command, transition.Error);
 
-        object? queue = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return (string?)queue;
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return new TransitionedJob(reader.GetString(0), PostgreSqlRecordReader.GetNullableString(reader, 1));
+    }
+
+    /// <summary>
+    /// Counts a finished job of a batch. When it completes the batch, enqueues or cancels the batch's continuations,
+    /// and resolves the continuations of the cancelled ones.
+    /// </summary>
+    private async Task CountFinishedBatchJobAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string batchId,
+        JobState jobState,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        int succeeded = 0;
+        int failed = 1;
+        if (jobState == JobState.Succeeded)
+        {
+            succeeded = 1;
+            failed = 0;
+        }
+
+        BatchRecord? counted = null;
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.CountFinishedBatchJob, connection, transaction))
+        {
+            PostgreSqlParameters.AddText(command, "id", batchId);
+            PostgreSqlParameters.AddInteger(command, "succeeded", succeeded);
+            PostgreSqlParameters.AddInteger(command, "failed", failed);
+            PostgreSqlParameters.AddTime(command, "now", now);
+
+            await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                counted = PostgreSqlRecordReader.ReadBatch(reader);
+            }
+        }
+
+        // No row: the batch was already completed (a requeued job finished again) or deleted.
+        if (counted is null || !counted.CompletedAt.HasValue)
+        {
+            return;
+        }
+
+        List<string> cancelledIds = new List<string>();
+        HashSet<string> enqueuedQueues = new HashSet<string>(StringComparer.Ordinal);
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.ResolveBatchContinuations, connection, transaction))
+        {
+            PostgreSqlParameters.AddText(command, "batch_id", counted.Id);
+            PostgreSqlParameters.AddSmallInt(command, "parent_state", (int)BatchRules.GetOutcome(counted));
+            PostgreSqlParameters.AddTime(command, "now", now);
+            PostgreSqlParameters.AddText(command, "released_reason", BatchRules.ReleasedReason(counted));
+            PostgreSqlParameters.AddText(command, "cancelled_reason", BatchRules.CancelledReason(counted));
+
+            await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                JobState state = (JobState)reader.GetInt16(1);
+                if (state == JobState.Enqueued)
+                {
+                    enqueuedQueues.Add(reader.GetString(2));
+                }
+                else
+                {
+                    cancelledIds.Add(reader.GetString(0));
+                }
+            }
+        }
+
+        await ResolveContinuationsAsync(connection, transaction, cancelledIds, JobState.Cancelled, now, cancellationToken).ConfigureAwait(false);
+
+        // Sent when the transaction commits.
+        foreach (string queue in enqueuedQueues)
+        {
+            await NotifyAsync(connection, transaction, queue, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Inserts a batch and its jobs inside <paramref name="transaction"/>, and wakes the workers of the due jobs' queues.</summary>
+    private async Task InsertBatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
+    {
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.CreateBatch, connection, transaction))
+        {
+            PostgreSqlParameters.AddText(command, "id", batch.Id);
+            PostgreSqlParameters.AddTime(command, "created_at", batch.CreatedAt);
+            PostgreSqlParameters.AddInteger(command, "job_count", batch.JobCount);
+            await ExecuteBatchInsertAsync(command, $"A batch with id '{batch.Id}' already exists.", cancellationToken).ConfigureAwait(false);
+        }
+
+        List<string> dueQueues = new List<string>();
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.CreateBatchJobs, connection, transaction))
+        {
+            AddBatchJobParameters(command, batch.Id, jobs);
+            try
+            {
+                await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    dueQueues.Add(reader.GetString(0));
+                }
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                throw new InvalidOperationException($"A job of the batch '{batch.Id}' has the id of an existing job.", ex);
+            }
+        }
+
+        // Sent when the transaction commits.
+        foreach (string queue in dueQueues)
+        {
+            await NotifyAsync(connection, transaction, queue, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ExecuteBatchInsertAsync(NpgsqlCommand command, string duplicateMessage, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            throw new InvalidOperationException(duplicateMessage, ex);
+        }
+    }
+
+    /// <summary>One array per column of the jobs, in the order of <paramref name="jobs"/>.</summary>
+    private static void AddBatchJobParameters(NpgsqlCommand command, string batchId, IReadOnlyList<JobRecord> jobs)
+    {
+        int count = jobs.Count;
+        string?[] ids = new string?[count];
+        string?[] names = new string?[count];
+        string?[] queues = new string?[count];
+        string?[] payloads = new string?[count];
+        short[] states = new short[count];
+        DateTimeOffset?[] createdAts = new DateTimeOffset?[count];
+        DateTimeOffset?[] dueAts = new DateTimeOffset?[count];
+        int[] attempts = new int[count];
+        int[] maxAttempts = new int[count];
+        string?[] recurringJobNames = new string?[count];
+        DateTimeOffset?[] completedAts = new DateTimeOffset?[count];
+        short[] continueWhens = new short[count];
+        string?[] traceParents = new string?[count];
+        string?[] traceStates = new string?[count];
+
+        for (int index = 0; index < count; index++)
+        {
+            JobRecord job = jobs[index];
+            ids[index] = job.Id;
+            names[index] = job.Name;
+            queues[index] = job.Queue;
+            payloads[index] = job.Payload;
+            states[index] = (short)job.State;
+            createdAts[index] = job.CreatedAt;
+            dueAts[index] = job.DueAt;
+            attempts[index] = job.Attempt;
+            maxAttempts[index] = job.MaxAttempts;
+            recurringJobNames[index] = job.RecurringJobName;
+            completedAts[index] = job.CompletedAt;
+            continueWhens[index] = (short)job.ContinueWhen;
+            traceParents[index] = job.TraceParent;
+            traceStates[index] = job.TraceState;
+        }
+
+        PostgreSqlParameters.AddText(command, "batch_id", batchId);
+        PostgreSqlParameters.AddNullableTextArray(command, "ids", ids);
+        PostgreSqlParameters.AddNullableTextArray(command, "names", names);
+        PostgreSqlParameters.AddNullableTextArray(command, "queues", queues);
+        PostgreSqlParameters.AddNullableTextArray(command, "payloads", payloads);
+        PostgreSqlParameters.AddSmallIntArray(command, "states", states);
+        PostgreSqlParameters.AddTimeArray(command, "created_ats", createdAts);
+        PostgreSqlParameters.AddTimeArray(command, "due_ats", dueAts);
+        PostgreSqlParameters.AddIntegerArray(command, "attempts", attempts);
+        PostgreSqlParameters.AddIntegerArray(command, "max_attempts", maxAttempts);
+        PostgreSqlParameters.AddNullableTextArray(command, "recurring_job_names", recurringJobNames);
+        PostgreSqlParameters.AddTimeArray(command, "completed_ats", completedAts);
+        PostgreSqlParameters.AddSmallIntArray(command, "continue_whens", continueWhens);
+        PostgreSqlParameters.AddNullableTextArray(command, "trace_parents", traceParents);
+        PostgreSqlParameters.AddNullableTextArray(command, "trace_states", traceStates);
     }
 
     /// <summary>
@@ -647,12 +910,12 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
     private async Task ResolveContinuationsAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
-        string parentJobId,
+        List<string> finishedParentIds,
         JobState parentState,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        List<string> parentIds = new List<string> { parentJobId };
+        List<string> parentIds = finishedParentIds;
         HashSet<string> enqueuedQueues = new HashSet<string>(StringComparer.Ordinal);
 
         while (parentIds.Count > 0)
@@ -699,6 +962,11 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
     /// </summary>
     private async Task<string> CreateContinuationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, JobRecord job, CancellationToken cancellationToken)
     {
+        if (job.ParentBatchId is not null)
+        {
+            return await CreateBatchContinuationAsync(connection, transaction, job, cancellationToken).ConfigureAwait(false);
+        }
+
         object? parentState;
         await using (NpgsqlCommand command = new NpgsqlCommand(_commands.LockParentJob, connection, transaction))
         {
@@ -718,6 +986,37 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         }
 
         ResolvedContinuation resolved = ContinuationRules.Resolve(job, state, job.CreatedAt);
+        return await CreateJobAsync(connection, transaction, resolved.Job, resolved.Reason, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Stores a continuation of a batch inside <paramref name="transaction"/>, with the batch locked, so it cannot
+    /// complete in between: a completed batch resolves the continuation now, and a running one when it completes.
+    /// </summary>
+    private async Task<string> CreateBatchContinuationAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, JobRecord job, CancellationToken cancellationToken)
+    {
+        BatchRecord? batch = null;
+        await using (NpgsqlCommand command = new NpgsqlCommand(_commands.LockParentBatch, connection, transaction))
+        {
+            PostgreSqlParameters.AddText(command, "id", job.ParentBatchId);
+            await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                batch = PostgreSqlRecordReader.ReadBatch(reader);
+            }
+        }
+
+        if (batch is null)
+        {
+            throw new ArgumentException($"The parent batch '{job.ParentBatchId}' was not found.", nameof(job));
+        }
+
+        if (!batch.CompletedAt.HasValue)
+        {
+            return await CreateJobAsync(connection, transaction, job, reason: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        ResolvedContinuation resolved = BatchRules.ResolveContinuation(job, batch, job.CreatedAt);
         return await CreateJobAsync(connection, transaction, resolved.Job, resolved.Reason, cancellationToken).ConfigureAwait(false);
     }
 
@@ -776,6 +1075,8 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
             PostgreSqlParameters.AddText(command, "reason", reason);
             PostgreSqlParameters.AddText(command, "trace_parent", job.TraceParent);
             PostgreSqlParameters.AddText(command, "trace_state", job.TraceState);
+            PostgreSqlParameters.AddText(command, "batch_id", job.BatchId);
+            PostgreSqlParameters.AddText(command, "parent_batch_id", job.ParentBatchId);
 
             try
             {
@@ -843,4 +1144,7 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
     }
 
     private sealed record RecurringRowLock(bool Exists, DateTimeOffset? NextRunAt);
+
+    /// <summary>The queue and batch of a job that a transition changed.</summary>
+    private sealed record TransitionedJob(string Queue, string? BatchId);
 }

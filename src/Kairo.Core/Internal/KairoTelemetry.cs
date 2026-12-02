@@ -20,6 +20,8 @@ internal sealed class KairoTelemetry : IDisposable
     private const string JobNameTag = "kairo.job.name";
     private const string QueueTag = "kairo.job.queue";
     private const string OutcomeTag = "kairo.job.outcome";
+    private const string BatchIdTag = "kairo.batch.id";
+    private const string BatchParentIdTag = "kairo.job.parent_batch_id";
 
     // From 5 milliseconds to 10 minutes: jobs run far longer than typical request handlers.
     private static readonly double[] s_durationBuckets = new double[] { 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600 };
@@ -76,12 +78,44 @@ internal sealed class KairoTelemetry : IDisposable
             {
                 activity.SetTag("kairo.job.parent_id", job.ParentJobId);
             }
+
+            if (job.ParentBatchId is not null)
+            {
+                activity.SetTag(BatchParentIdTag, job.ParentBatchId);
+            }
         }
 
         Activity? context = activity ?? Activity.Current;
         if (context is not null && context.IdFormat == ActivityIdFormat.W3C)
         {
             job = job with { TraceParent = context.Id, TraceState = context.TraceStateString };
+        }
+
+        return activity;
+    }
+
+    /// <summary>
+    /// Starts the producer span of a new batch, and makes it the trace context of every job in
+    /// <paramref name="jobs"/>, so each run continues the trace of the code that started the batch.
+    /// </summary>
+    public static Activity? StartCreateBatch(string batchId, List<JobRecord> jobs)
+    {
+        Activity? activity = ActivitySource.StartActivity("enqueue batch", ActivityKind.Producer);
+        if (activity is not null)
+        {
+            activity.SetTag("messaging.system", "kairo");
+            activity.SetTag("messaging.operation.type", "send");
+            activity.SetTag("messaging.batch.message_count", jobs.Count);
+            activity.SetTag(BatchIdTag, batchId);
+        }
+
+        Activity? context = activity ?? Activity.Current;
+        if (context is not null && context.IdFormat == ActivityIdFormat.W3C)
+        {
+            for (int index = 0; index < jobs.Count; index++)
+            {
+                jobs[index] = jobs[index] with { TraceParent = context.Id, TraceState = context.TraceStateString };
+            }
         }
 
         return activity;
@@ -123,6 +157,16 @@ internal sealed class KairoTelemetry : IDisposable
         if (job.ParentJobId is not null)
         {
             activity.SetTag("kairo.job.parent_id", job.ParentJobId);
+        }
+
+        if (job.BatchId is not null)
+        {
+            activity.SetTag(BatchIdTag, job.BatchId);
+        }
+
+        if (job.ParentBatchId is not null)
+        {
+            activity.SetTag(BatchParentIdTag, job.ParentBatchId);
         }
 
         return activity;

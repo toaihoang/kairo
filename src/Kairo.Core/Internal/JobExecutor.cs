@@ -197,6 +197,8 @@ internal sealed class JobExecutor
             ScheduledAt = job.DueAt,
             RecurringJobName = job.RecurringJobName,
             ParentJobId = job.ParentJobId,
+            BatchId = job.BatchId,
+            ParentBatchId = job.ParentBatchId,
         };
     }
 

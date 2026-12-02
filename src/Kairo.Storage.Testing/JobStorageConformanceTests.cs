@@ -948,6 +948,355 @@ public abstract class JobStorageConformanceTests
         Assert.False(await storage.SetRecurringPausedAsync("missing", isPaused: true, Now, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task CreateBatch_StoresTheBatchAndEveryJob()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        BatchRecord batch = NewBatch("batch", jobCount: 2);
+        JobRecord first = BatchJob("first", "batch");
+        JobRecord later = NewJob("later", Now.AddMinutes(5), state: JobState.Scheduled, queue: "later") with { BatchId = "batch" };
+
+        await storage.CreateBatchAsync(batch, new[] { first, later }, CancellationToken.None);
+
+        Assert.Equal(batch, await storage.GetBatchAsync("batch", CancellationToken.None));
+        Assert.Equal(first, await storage.GetAsync("first", CancellationToken.None));
+        Assert.Equal(later, await storage.GetAsync("later", CancellationToken.None));
+        Assert.Equal(JobState.Scheduled, Assert.Single(await storage.GetHistoryAsync("later", CancellationToken.None)).State);
+        Assert.Equal("first", Assert.Single(await storage.AcquireAsync(Request("worker", queue: "first"), CancellationToken.None)).Id);
+
+        IReadOnlyList<JobRecord> members = await storage.ListJobsAsync(new JobQuery { BatchId = "batch" }, CancellationToken.None);
+        Assert.Equal(new[] { "first", "later" }, members.Select(job => job.Id).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task GetBatch_UnknownBatch_ReturnsNull()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+
+        Assert.Null(await storage.GetBatchAsync("missing", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CreateBatch_ThatBreaksTheRules_Throws_AndStoresNothing()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        BatchRecord batch = NewBatch("batch", jobCount: 1);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateBatchAsync(batch, Array.Empty<JobRecord>(), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateBatchAsync(batch, new[] { BatchJob("a", "batch"), BatchJob("b", "batch") }, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateBatchAsync(batch, new[] { BatchJob("a", "other") }, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateBatchAsync(batch, new[] { BatchJob("a", "batch") with { IdempotencyKey = "key" } }, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateBatchAsync(batch, new[] { BatchJob("a", "batch") with { State = JobState.Awaiting, ParentJobId = "x" } }, CancellationToken.None));
+
+        Assert.Null(await storage.GetBatchAsync("batch", CancellationToken.None));
+        Assert.Null(await storage.GetAsync("a", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CreateBatch_WithAJobIdThatExists_Throws_AndStoresNothing()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("taken"), CancellationToken.None);
+
+        BatchRecord batch = NewBatch("batch", jobCount: 2);
+        await Assert.ThrowsAnyAsync<Exception>(() => storage.CreateBatchAsync(batch, new[] { BatchJob("new", "batch"), BatchJob("taken", "batch") }, CancellationToken.None));
+
+        Assert.Null(await storage.GetBatchAsync("batch", CancellationToken.None));
+        Assert.Null(await storage.GetAsync("new", CancellationToken.None));
+        Assert.Null((await GetRequiredAsync(storage, "taken")).BatchId);
+    }
+
+    [Fact]
+    public async Task Create_OfAJobWithABatchId_Throws()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateBatchAsync(NewBatch("batch", jobCount: 1), new[] { BatchJob("a", "batch") }, CancellationToken.None);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateAsync(BatchJob("b", "batch"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task BatchJobs_AreCounted_AndTheLastOneCompletesTheBatch()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateBatchAsync(NewBatch("batch", jobCount: 3), new[] { BatchJob("a", "batch"), BatchJob("b", "batch"), BatchJob("c", "batch") }, CancellationToken.None);
+
+        await FinishAsync(storage, "a", JobState.Succeeded, Now.AddSeconds(1));
+        await FinishAsync(storage, "b", JobState.DeadLettered, Now.AddSeconds(2));
+        BatchRecord running = await GetRequiredBatchAsync(storage, "batch");
+        Assert.Equal(1, running.SucceededCount);
+        Assert.Equal(1, running.FailedCount);
+        Assert.Null(running.CompletedAt);
+
+        await FinishAsync(storage, "c", JobState.Succeeded, Now.AddSeconds(3));
+        BatchRecord completed = await GetRequiredBatchAsync(storage, "batch");
+        Assert.Equal(2, completed.SucceededCount);
+        Assert.Equal(1, completed.FailedCount);
+        Assert.Equal(Now.AddSeconds(3), completed.CompletedAt);
+    }
+
+    [Fact]
+    public async Task BatchJob_ThatIsOnlyRetried_IsNotCounted()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateBatchAsync(NewBatch("batch", jobCount: 1), new[] { BatchJob("a", "batch") }, CancellationToken.None);
+        await storage.AcquireAsync(Request("worker", queue: "a"), CancellationToken.None);
+
+        JobTransition retry = new JobTransition { JobId = "a", Owner = "worker", NewState = JobState.Scheduled, Now = Now, DueAt = Now.AddMinutes(1) };
+        await storage.TransitionAsync(retry, CancellationToken.None);
+
+        Assert.Equal(NewBatch("batch", jobCount: 1), await storage.GetBatchAsync("batch", CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(ContinueWhen.Succeeded, JobState.Succeeded, JobState.Enqueued)]
+    [InlineData(ContinueWhen.Succeeded, JobState.DeadLettered, JobState.Cancelled)]
+    [InlineData(ContinueWhen.DeadLettered, JobState.DeadLettered, JobState.Enqueued)]
+    [InlineData(ContinueWhen.DeadLettered, JobState.Succeeded, JobState.Cancelled)]
+    [InlineData(ContinueWhen.Finished, JobState.Succeeded, JobState.Enqueued)]
+    [InlineData(ContinueWhen.Finished, JobState.DeadLettered, JobState.Enqueued)]
+    public async Task BatchContinuation_WaitsForTheWholeBatch_AndFollowsItsCondition(ContinueWhen continueWhen, JobState lastJobOutcome, JobState expected)
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateBatchAsync(NewBatch("batch", jobCount: 2), new[] { BatchJob("a", "batch"), BatchJob("b", "batch") }, CancellationToken.None);
+        await storage.CreateAsync(NewBatchContinuation("child", "batch", continueWhen), CancellationToken.None);
+
+        await FinishAsync(storage, "a", JobState.Succeeded, Now.AddSeconds(1));
+        JobRecord waiting = await GetRequiredAsync(storage, "child");
+        Assert.Equal(JobState.Awaiting, waiting.State);
+        Assert.Equal("batch", waiting.ParentBatchId);
+
+        DateTimeOffset finishedAt = Now.AddSeconds(2);
+        await FinishAsync(storage, "b", lastJobOutcome, finishedAt);
+
+        JobRecord child = await GetRequiredAsync(storage, "child");
+        Assert.Equal(expected, child.State);
+        if (expected == JobState.Enqueued)
+        {
+            Assert.Equal(finishedAt, child.DueAt);
+            Assert.Null(child.CompletedAt);
+            Assert.Equal("child", Assert.Single(await storage.AcquireAsync(Request("worker", now: finishedAt, queue: "child"), CancellationToken.None)).Id);
+        }
+        else
+        {
+            Assert.Equal(finishedAt, child.CompletedAt);
+        }
+
+        BatchRecord batch = await GetRequiredBatchAsync(storage, "batch");
+        string expectedReason = BatchRules.ResolveContinuation(waiting, batch, finishedAt).Reason;
+        IReadOnlyList<JobHistoryEntry> history = await storage.GetHistoryAsync("child", CancellationToken.None);
+        Assert.Equal(expected, history[1].State);
+        Assert.Equal(expectedReason, history[1].Reason);
+        Assert.Equal(finishedAt, history[1].At);
+    }
+
+    [Fact]
+    public async Task BatchContinuation_OfACompletedBatch_IsResolvedWhenItIsCreated()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateBatchAsync(NewBatch("batch", jobCount: 1), new[] { BatchJob("a", "batch") }, CancellationToken.None);
+        await FinishAsync(storage, "a", JobState.Succeeded, Now);
+
+        DateTimeOffset createdAt = Now.AddMinutes(1);
+        await storage.CreateAsync(NewBatchContinuation("runs", "batch", ContinueWhen.Succeeded) with { CreatedAt = createdAt, DueAt = createdAt }, CancellationToken.None);
+        await storage.CreateAsync(NewBatchContinuation("skipped", "batch", ContinueWhen.DeadLettered) with { CreatedAt = createdAt, DueAt = createdAt }, CancellationToken.None);
+
+        Assert.Equal(JobState.Enqueued, (await GetRequiredAsync(storage, "runs")).State);
+        Assert.Equal("runs", Assert.Single(await storage.AcquireAsync(Request("worker", now: createdAt, queue: "runs"), CancellationToken.None)).Id);
+
+        JobRecord skipped = await GetRequiredAsync(storage, "skipped");
+        Assert.Equal(JobState.Cancelled, skipped.State);
+        Assert.Equal(createdAt, skipped.CompletedAt);
+        JobHistoryEntry created = Assert.Single(await storage.GetHistoryAsync("skipped", CancellationToken.None));
+        Assert.Equal("Cancelled: batch batch succeeded.", created.Reason);
+    }
+
+    [Fact]
+    public async Task BatchContinuation_OfAMissingBatch_Throws_AndStoresNothing()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateAsync(NewBatchContinuation("child", "missing", ContinueWhen.Succeeded), CancellationToken.None));
+
+        Assert.Null(await storage.GetAsync("child", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Create_AwaitingWithBothAParentJobAndAParentBatch_Throws()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateAsync(OwnQueueJob("parent"), CancellationToken.None);
+        await storage.CreateBatchAsync(NewBatch("batch", jobCount: 1), new[] { BatchJob("a", "batch") }, CancellationToken.None);
+
+        JobRecord both = NewContinuation("child", "parent", ContinueWhen.Succeeded) with { ParentBatchId = "batch" };
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateAsync(both, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => storage.CreateAsync(NewJob("enqueued", Now) with { ParentBatchId = "batch" }, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CancelledBatchContinuation_ResolvesItsOwnContinuations()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateBatchAsync(NewBatch("batch", jobCount: 1), new[] { BatchJob("a", "batch") }, CancellationToken.None);
+        await storage.CreateAsync(NewBatchContinuation("report", "batch", ContinueWhen.Succeeded), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("after-report", "report", ContinueWhen.Succeeded), CancellationToken.None);
+        await storage.CreateAsync(NewContinuation("cleanup", "report", ContinueWhen.Finished), CancellationToken.None);
+
+        await FinishAsync(storage, "a", JobState.DeadLettered, Now);
+
+        Assert.Equal(JobState.Cancelled, (await GetRequiredAsync(storage, "report")).State);
+        Assert.Equal(JobState.Cancelled, (await GetRequiredAsync(storage, "after-report")).State);
+        Assert.Equal(JobState.Enqueued, (await GetRequiredAsync(storage, "cleanup")).State);
+    }
+
+    [Fact]
+    public async Task Requeue_OfAFailedBatchJob_UncountsIt_SoTheBatchWaitsForItsNewRun()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateBatchAsync(NewBatch("batch", jobCount: 2), new[] { BatchJob("a", "batch"), BatchJob("b", "batch") }, CancellationToken.None);
+        await storage.CreateAsync(NewBatchContinuation("report", "batch", ContinueWhen.Succeeded), CancellationToken.None);
+        await FinishAsync(storage, "a", JobState.DeadLettered, Now);
+
+        Assert.True(await storage.RequeueAsync("a", Now.AddMinutes(1), "again", CancellationToken.None));
+        Assert.Equal(0, (await GetRequiredBatchAsync(storage, "batch")).FailedCount);
+
+        await FinishAsync(storage, "b", JobState.Succeeded, Now.AddMinutes(2));
+        Assert.Null((await GetRequiredBatchAsync(storage, "batch")).CompletedAt);
+        Assert.Equal(JobState.Awaiting, (await GetRequiredAsync(storage, "report")).State);
+
+        await FinishAsync(storage, "a", JobState.Succeeded, Now.AddMinutes(3));
+        BatchRecord completed = await GetRequiredBatchAsync(storage, "batch");
+        Assert.Equal(2, completed.SucceededCount);
+        Assert.Equal(0, completed.FailedCount);
+        Assert.Equal(Now.AddMinutes(3), completed.CompletedAt);
+        Assert.Equal(JobState.Enqueued, (await GetRequiredAsync(storage, "report")).State);
+    }
+
+    [Fact]
+    public async Task Requeue_AfterTheBatchCompleted_DoesNotChangeTheBatch()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        await storage.CreateBatchAsync(NewBatch("batch", jobCount: 1), new[] { BatchJob("a", "batch") }, CancellationToken.None);
+        await FinishAsync(storage, "a", JobState.DeadLettered, Now);
+        BatchRecord completed = await GetRequiredBatchAsync(storage, "batch");
+
+        Assert.True(await storage.RequeueAsync("a", Now.AddMinutes(1), "again", CancellationToken.None));
+        await FinishAsync(storage, "a", JobState.Succeeded, Now.AddMinutes(2));
+
+        Assert.Equal(completed, await storage.GetBatchAsync("batch", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task BatchJobs_FinishingAtOnce_AreEachCountedOnce_AndContinuationsAreNeverLeftAwaiting()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        const int JobCount = 20;
+        List<JobRecord> jobs = new List<JobRecord>();
+        for (int i = 0; i < JobCount; i++)
+        {
+            jobs.Add(NewJob("job-" + i, Now, queue: "batch-jobs") with { BatchId = "batch" });
+        }
+
+        await storage.CreateBatchAsync(NewBatch("batch", JobCount), jobs, CancellationToken.None);
+        Assert.Equal(JobCount, (await storage.AcquireAsync(Request("worker", maxCount: JobCount, queue: "batch-jobs"), CancellationToken.None)).Count);
+
+        List<Task> work = new List<Task>();
+        foreach (JobRecord job in jobs)
+        {
+            string jobId = job.Id;
+            work.Add(Task.Run(() => storage.TransitionAsync(Succeeded(jobId, "worker", Now.AddSeconds(1)), CancellationToken.None)));
+        }
+
+        for (int i = 0; i < 10; i++)
+        {
+            JobRecord continuation = NewBatchContinuation("child-" + i, "batch", ContinueWhen.Succeeded);
+            work.Add(Task.Run(() => storage.CreateAsync(continuation, CancellationToken.None)));
+        }
+
+        await Task.WhenAll(work);
+
+        BatchRecord batch = await GetRequiredBatchAsync(storage, "batch");
+        Assert.Equal(JobCount, batch.SucceededCount);
+        Assert.Equal(0, batch.FailedCount);
+        Assert.NotNull(batch.CompletedAt);
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.Equal(JobState.Enqueued, (await GetRequiredAsync(storage, "child-" + i)).State);
+        }
+    }
+
+    [Fact]
+    public async Task ListBatches_ReturnsTheNewestFirst_OnePageAtATime()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        for (int i = 0; i < 5; i++)
+        {
+            string batchId = "batch-" + i;
+            BatchRecord batch = NewBatch(batchId, jobCount: 1) with { CreatedAt = Now.AddMinutes(i) };
+            await storage.CreateBatchAsync(batch, new[] { BatchJob("job-" + i, batchId) }, CancellationToken.None);
+        }
+
+        IReadOnlyList<BatchRecord> firstPage = await storage.ListBatchesAsync(new BatchQuery { Limit = 2 }, CancellationToken.None);
+        IReadOnlyList<BatchRecord> lastPage = await storage.ListBatchesAsync(new BatchQuery { Offset = 4, Limit = 2 }, CancellationToken.None);
+
+        Assert.Equal(new[] { "batch-4", "batch-3" }, firstPage.Select(batch => batch.Id));
+        Assert.Equal(new[] { "batch-0" }, lastPage.Select(batch => batch.Id));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => storage.ListBatchesAsync(new BatchQuery { Limit = 0 }, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task DeleteFinishedBatches_DeletesTheOldestCompletedBatchesBeforeTheCutoff_AndKeepsTheirJobs()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        for (int i = 0; i < 3; i++)
+        {
+            string batchId = "done-" + i;
+            await storage.CreateBatchAsync(NewBatch(batchId, jobCount: 1), new[] { BatchJob("job-" + i, batchId) }, CancellationToken.None);
+            await FinishAsync(storage, "job-" + i, JobState.Succeeded, Now.AddMinutes(i));
+        }
+
+        await storage.CreateBatchAsync(NewBatch("running", jobCount: 1), new[] { BatchJob("running-job", "running") }, CancellationToken.None);
+
+        int deleted = await storage.DeleteFinishedBatchesAsync(Now.AddMinutes(10), maxCount: 2, CancellationToken.None);
+
+        Assert.Equal(2, deleted);
+        Assert.Null(await storage.GetBatchAsync("done-0", CancellationToken.None));
+        Assert.Null(await storage.GetBatchAsync("done-1", CancellationToken.None));
+        Assert.NotNull(await storage.GetBatchAsync("done-2", CancellationToken.None));
+        Assert.NotNull(await storage.GetBatchAsync("running", CancellationToken.None));
+        Assert.Equal(JobState.Succeeded, (await GetRequiredAsync(storage, "job-0")).State);
+        Assert.Equal(0, await storage.DeleteFinishedBatchesAsync(Now.AddMinutes(2), maxCount: 10, CancellationToken.None));
+    }
+
+    /// <summary>A new batch, created at <see cref="Now"/>, with nothing finished yet.</summary>
+    protected static BatchRecord NewBatch(string id, int jobCount)
+    {
+        return new BatchRecord { Id = id, CreatedAt = Now, JobCount = jobCount };
+    }
+
+    /// <summary>A job of a batch, in a queue of its own named after it.</summary>
+    protected static JobRecord BatchJob(string id, string batchId)
+    {
+        return OwnQueueJob(id) with { BatchId = batchId };
+    }
+
+    /// <summary>A continuation of a batch, in a queue of its own named after it.</summary>
+    protected static JobRecord NewBatchContinuation(string id, string batchId, ContinueWhen continueWhen)
+    {
+        return NewJob(id, Now, state: JobState.Awaiting, queue: id) with
+        {
+            ParentBatchId = batchId,
+            ContinueWhen = continueWhen,
+        };
+    }
+
+    protected static async Task<BatchRecord> GetRequiredBatchAsync(IJobStorage storage, string batchId)
+    {
+        BatchRecord? batch = await storage.GetBatchAsync(batchId, CancellationToken.None);
+        Assert.NotNull(batch);
+        return batch;
+    }
+
     /// <summary>A job in a queue of its own, named after it, so <see cref="FinishAsync"/> takes exactly this job.</summary>
     protected static JobRecord OwnQueueJob(string id)
     {

@@ -40,3 +40,7 @@ static Kairo.SqlServerKairoBuilderExtensions.UseSqlServerStorage(this Kairo.Kair
 static Kairo.Storage.SqlServer.KairoSqlServer.EnlistTransaction(Microsoft.Data.SqlClient.SqlTransaction! transaction) -> System.IDisposable!
 static Kairo.Storage.SqlServer.KairoSqlServer.GenerateMigrationScript(string! schema = "kairo", int fromVersion = 0, bool inTransaction = true) -> string!
 static Kairo.Storage.SqlServer.KairoSqlServer.LatestSchemaVersion.get -> int
+Kairo.Storage.SqlServer.SqlServerJobStorage.CreateBatchAsync(Kairo.Storage.BatchRecord! batch, System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.SqlServer.SqlServerJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!

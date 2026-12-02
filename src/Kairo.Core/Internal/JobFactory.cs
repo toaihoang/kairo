@@ -24,12 +24,14 @@ internal sealed class JobFactory
         string? idempotencyKey = null,
         string? recurringJobName = null,
         string? parentJobId = null,
-        ContinueWhen continueWhen = ContinueWhen.Succeeded)
+        ContinueWhen continueWhen = ContinueWhen.Succeeded,
+        string? batchId = null,
+        string? parentBatchId = null)
     {
         JobState state = JobState.Enqueued;
-        if (parentJobId is not null)
+        if (parentJobId is not null || parentBatchId is not null)
         {
-            // Storage moves it to Enqueued or Cancelled when the parent finishes.
+            // Storage moves it to Enqueued or Cancelled when the parent job or batch finishes.
             state = JobState.Awaiting;
         }
         else if (dueAt > now)
@@ -61,6 +63,8 @@ internal sealed class JobFactory
             RecurringJobName = recurringJobName,
             ParentJobId = parentJobId,
             ContinueWhen = continueWhen,
+            BatchId = batchId,
+            ParentBatchId = parentBatchId,
         };
     }
 

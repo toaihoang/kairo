@@ -32,6 +32,21 @@ internal static class SqlServerRecordReader
             ContinueWhen = (ContinueWhen)reader.GetInt16(18),
             TraceParent = GetNullableString(reader, 19),
             TraceState = GetNullableString(reader, 20),
+            BatchId = GetNullableString(reader, 21),
+            ParentBatchId = GetNullableString(reader, 22),
+        };
+    }
+
+    public static BatchRecord ReadBatch(DbDataReader reader)
+    {
+        return new BatchRecord
+        {
+            Id = reader.GetString(0),
+            CreatedAt = GetTime(reader, 1),
+            JobCount = reader.GetInt32(2),
+            SucceededCount = reader.GetInt32(3),
+            FailedCount = reader.GetInt32(4),
+            CompletedAt = GetNullableTime(reader, 5),
         };
     }
 
@@ -122,7 +137,7 @@ internal static class SqlServerRecordReader
         return reader.GetFieldValue<DateTimeOffset>(ordinal);
     }
 
-    private static string? GetNullableString(DbDataReader reader, int ordinal)
+    public static string? GetNullableString(DbDataReader reader, int ordinal)
     {
         if (reader.IsDBNull(ordinal))
         {

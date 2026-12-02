@@ -31,14 +31,14 @@ public static class ChaosRunner
         }
 
         Console.WriteLine();
-        Console.WriteLine("| Storage | Kills (leader) | Jobs recovered | Runs repeated | Recurring checked | Missed | Result |");
-        Console.WriteLine("|---|---:|---:|---:|---:|---:|---|");
+        Console.WriteLine("| Storage | Kills (leader) | Jobs recovered | Runs repeated | Recurring checked | Missed | Batches completed | Result |");
+        Console.WriteLine("|---|---:|---:|---:|---:|---:|---:|---|");
         bool allPassed = true;
         foreach (ChaosResult result in results)
         {
             Console.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"| {result.Storage} | {result.KillCount} ({result.LeaderKillCount}) | {result.JobsRecovered} | {result.JobRunsAgain} | {result.TicksChecked} | {result.TicksMissed} | {(result.Passed ? "PASS" : "FAIL")} |"));
+                $"| {result.Storage} | {result.KillCount} ({result.LeaderKillCount}) | {result.JobsRecovered} | {result.JobRunsAgain} | {result.TicksChecked} | {result.TicksMissed} | {result.BatchesCompleted}/{result.BatchCount} | {(result.Passed ? "PASS" : "FAIL")} |"));
             allPassed = allPassed && result.Passed;
         }
 
@@ -48,7 +48,7 @@ public static class ChaosRunner
     private static async Task<ChaosResult> RunStorageAsync(string kind, ChaosSettings settings)
     {
         Console.WriteLine();
-        Console.WriteLine($"== {kind}: {settings.ServerCount} servers, {settings.JobCount} jobs, {settings.ChaosDuration.TotalSeconds:N0} s of chaos");
+        Console.WriteLine($"== {kind}: {settings.ServerCount} servers, {settings.JobCount} jobs, {settings.BatchCount} batches of {ChaosSettings.BatchSize}, {settings.ChaosDuration.TotalSeconds:N0} s of chaos");
 
         await using DatabaseContainer database = await ChaosStorage.StartDatabaseAsync(kind);
         string scope = "chaos_" + Guid.NewGuid().ToString("N");
@@ -76,15 +76,18 @@ public static class ChaosRunner
 
             TimeSpan enqueueDuration = settings.ChaosDuration * 2 / 3;
             Task enqueueing = EnqueueSpreadAsync(client, settings.JobCount, enqueueDuration);
+            Task<List<string>> startingBatches = StartBatchesSpreadAsync(client, settings, enqueueDuration);
             await KillAndRestartAsync(fleet, storage, settings);
             await enqueueing;
+            List<string> batchIds = await startingBatches;
 
             fleet.CollectUnexpectedExits();
             fleet.StartUntil(settings.ServerCount);
             DateTimeOffset chaosEnd = DateTimeOffset.UtcNow;
             Console.WriteLine("  Chaos over; waiting for the jobs to finish.");
 
-            bool settled = await WaitForJobsAsync(storage, settings.JobCount);
+            int batchQueueJobs = settings.BatchCount * (ChaosSettings.BatchSize + 1);
+            bool settled = await WaitForJobsAsync(storage, settings.JobCount, batchQueueJobs);
             TimeSpan sinceChaosEnd = DateTimeOffset.UtcNow - chaosEnd;
             if (sinceChaosEnd < s_quietTime)
             {
@@ -103,8 +106,14 @@ public static class ChaosRunner
             };
 
             IReadOnlyList<JobCount> counts = await storage.CountJobsAsync(CancellationToken.None);
+            List<BatchRecord?> batches = new List<BatchRecord?>();
+            foreach (string batchId in batchIds)
+            {
+                batches.Add(await storage.GetBatchAsync(batchId, CancellationToken.None));
+            }
+
             List<RunRecord> runs = RunLogReader.ReadAll(logFolder);
-            result = ChaosVerifier.Verify(kind, window, runs, counts, fleet);
+            result = ChaosVerifier.Verify(kind, window, runs, counts, batches, fleet);
         }
 
         await ChaosStorage.DisposeAsync(storage);
@@ -145,6 +154,39 @@ public static class ChaosRunner
             }
 
             await client.EnqueueAsync<ChaosJob, int>(number);
+        }
+    }
+
+    /// <summary>
+    /// Starts the batches, spread evenly over <paramref name="duration"/>. Each has <see cref="ChaosSettings.BatchSize"/>
+    /// jobs and a continuation that gets the batch's number (its index in the returned list). Returns the batch ids.
+    /// </summary>
+    private static async Task<List<string>> StartBatchesSpreadAsync(IJobClient client, ChaosSettings settings, TimeSpan duration)
+    {
+        List<string> batchIds = new List<string>();
+        Stopwatch elapsed = Stopwatch.StartNew();
+        for (int number = 0; number < settings.BatchCount; number++)
+        {
+            TimeSpan due = duration * (number + 1) / (settings.BatchCount + 1);
+            TimeSpan wait = due - elapsed.Elapsed;
+            if (wait > TimeSpan.Zero)
+            {
+                await Task.Delay(wait);
+            }
+
+            string batchId = await client.StartBatchAsync(batch => AddBatchJobs(batch, ChaosSettings.BatchSize));
+            await client.ContinueBatchWithAsync<BatchDoneJob, int>(batchId, number);
+            batchIds.Add(batchId);
+        }
+
+        return batchIds;
+    }
+
+    private static void AddBatchJobs(IBatchBuilder batch, int size)
+    {
+        for (int i = 0; i < size; i++)
+        {
+            batch.Enqueue<BatchMemberJob>();
         }
     }
 
@@ -209,16 +251,19 @@ public static class ChaosRunner
         return null;
     }
 
-    /// <summary>Waits until every chaos job succeeded, or something can no longer change.</summary>
-    private static async Task<bool> WaitForJobsAsync(IJobStorage storage, int jobCount)
+    /// <summary>
+    /// Waits until every chaos job, and every job and continuation of the batches, has finished, or until the
+    /// timeout.
+    /// </summary>
+    private static async Task<bool> WaitForJobsAsync(IJobStorage storage, int jobCount, int batchQueueJobCount)
     {
         Stopwatch elapsed = Stopwatch.StartNew();
         while (elapsed.Elapsed < s_settleTimeout)
         {
             IReadOnlyList<JobCount> counts = await storage.CountJobsAsync(CancellationToken.None);
-            long succeeded = ChaosVerifier.CountJobs(counts, ChaosWorker.JobQueue, JobState.Succeeded);
-            long deadLettered = ChaosVerifier.CountJobs(counts, ChaosWorker.JobQueue, JobState.DeadLettered);
-            if (succeeded + deadLettered >= jobCount)
+            bool jobsFinished = CountFinished(counts, ChaosWorker.JobQueue) >= jobCount;
+            bool batchesFinished = CountFinished(counts, ChaosWorker.BatchQueue) >= batchQueueJobCount;
+            if (jobsFinished && batchesFinished)
             {
                 return true;
             }
@@ -227,5 +272,13 @@ public static class ChaosRunner
         }
 
         return false;
+    }
+
+    private static long CountFinished(IReadOnlyList<JobCount> counts, string queue)
+    {
+        long succeeded = ChaosVerifier.CountJobs(counts, queue, JobState.Succeeded);
+        long deadLettered = ChaosVerifier.CountJobs(counts, queue, JobState.DeadLettered);
+        long cancelled = ChaosVerifier.CountJobs(counts, queue, JobState.Cancelled);
+        return succeeded + deadLettered + cancelled;
     }
 }

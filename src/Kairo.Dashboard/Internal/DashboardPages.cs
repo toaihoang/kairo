@@ -191,6 +191,16 @@ internal sealed class DashboardPages
             Field(html, "Continues after").Link(JobUrl(job.ParentJobId), job.ParentJobId).Raw(" when it ").Text(DescribeCondition(job.ContinueWhen)).Raw("</dd>");
         }
 
+        if (job.ParentBatchId is not null)
+        {
+            Field(html, "Continues after batch").Link(BatchUrl(job.ParentBatchId, page: 1), job.ParentBatchId).Raw(" when it ").Text(DescribeBatchCondition(job.ContinueWhen)).Raw("</dd>");
+        }
+
+        if (job.BatchId is not null)
+        {
+            Field(html, "Batch").Link(BatchUrl(job.BatchId, page: 1), job.BatchId).Raw("</dd>");
+        }
+
         if (job.RecurringJobName is not null)
         {
             Field(html, "Recurring job").Text(job.RecurringJobName).Raw("</dd>");
@@ -255,6 +265,70 @@ internal sealed class DashboardPages
         return html.ToString();
     }
 
+    public string Batches(BatchListData data)
+    {
+        Html html = new Html();
+        BeginPage(html, "Batches", refreshSeconds: null);
+        html.Raw("<h1>Batches</h1>");
+
+        if (data.Batches.Count == 0)
+        {
+            html.Raw("<p class=\"muted\">No batches.</p>");
+        }
+        else
+        {
+            html.Raw("<table><thead><tr><th>Batch</th><th>Status</th><th class=\"number\">Jobs</th><th class=\"number\">Succeeded</th><th class=\"number\">Failed</th><th class=\"number\">Left</th><th>Created</th><th>Completed</th></tr></thead><tbody>");
+            foreach (BatchRecord batch in data.Batches)
+            {
+                html.Raw("<tr><td>").Link(BatchUrl(batch.Id, page: 1), batch.Id).Raw("</td><td>").Raw(BatchBadge(batch)).Raw("</td>");
+                RenderBatchCounts(html, batch);
+                html.Raw("<td>").Time(batch.CreatedAt).Raw("</td><td>").Time(batch.CompletedAt).Raw("</td></tr>");
+            }
+
+            html.Raw("</tbody></table>");
+        }
+
+        RenderPager(html, data.Page, data.HasNextPage, BatchesUrl);
+
+        EndPage(html);
+        return html.ToString();
+    }
+
+    public string Batch(BatchDetailData data)
+    {
+        BatchRecord batch = data.Batch;
+        Html html = new Html();
+        BeginPage(html, "Batch " + batch.Id, refreshSeconds: null);
+        html.Raw("<h1>Batch ").Raw(BatchBadge(batch)).Raw("</h1>");
+
+        html.Raw("<dl>");
+        Field(html, "Id").Text(batch.Id).Raw("</dd>");
+        Field(html, "Jobs").Number(batch.JobCount).Raw("</dd>");
+        Field(html, "Succeeded").Number(batch.SucceededCount).Raw("</dd>");
+        Field(html, "Failed").Number(batch.FailedCount).Raw("</dd>");
+        Field(html, "Left").Number(JobsLeft(batch)).Raw("</dd>");
+        Field(html, "Created").Time(batch.CreatedAt).Raw("</dd>");
+        Field(html, "Completed").Time(batch.CompletedAt).Raw("</dd>");
+        html.Raw("</dl>");
+
+        html.Raw("<h2>Jobs</h2>");
+        RenderJobTable(html, data.Jobs, emptyText: "The jobs of this batch were deleted after their retention.");
+        RenderPager(html, data.Page, data.HasNextPage, page => BatchUrl(batch.Id, page));
+
+        EndPage(html);
+        return html.ToString();
+    }
+
+    public string BatchesUrl(int page)
+    {
+        return AddPage(_basePath + "/batches", page);
+    }
+
+    public string BatchUrl(string batchId, int page)
+    {
+        return AddPage(_basePath + "/batches/" + Uri.EscapeDataString(batchId), page);
+    }
+
     public string JobsUrl(JobState? state, string? queue, int page)
     {
         List<string> parameters = new List<string>();
@@ -308,6 +382,76 @@ internal sealed class DashboardPages
         }
 
         return "succeeds";
+    }
+
+    private static string DescribeBatchCondition(ContinueWhen continueWhen)
+    {
+        if (continueWhen == ContinueWhen.DeadLettered)
+        {
+            return "has a failed job";
+        }
+
+        if (continueWhen == ContinueWhen.Finished)
+        {
+            return "completes";
+        }
+
+        return "succeeds, every job";
+    }
+
+    /// <summary>Running while jobs are left, then Succeeded or Failed; styled like the job states.</summary>
+    private static string BatchBadge(BatchRecord batch)
+    {
+        // Fixed words and classes, never data from storage, so they are safe as markup.
+        if (!batch.CompletedAt.HasValue)
+        {
+            return "<span class=\"state state-Processing\">Running</span>";
+        }
+
+        if (batch.FailedCount == 0)
+        {
+            return "<span class=\"state state-Succeeded\">Succeeded</span>";
+        }
+
+        return "<span class=\"state state-DeadLettered\">Failed</span>";
+    }
+
+    private static int JobsLeft(BatchRecord batch)
+    {
+        return batch.JobCount - batch.SucceededCount - batch.FailedCount;
+    }
+
+    private static void RenderBatchCounts(Html html, BatchRecord batch)
+    {
+        html.Raw("<td class=\"number\">").Number(batch.JobCount).Raw("</td><td class=\"number\">").Number(batch.SucceededCount)
+            .Raw("</td><td class=\"number\">").Number(batch.FailedCount).Raw("</td><td class=\"number\">").Number(JobsLeft(batch)).Raw("</td>");
+    }
+
+    /// <summary>Newer and Older links around the current page; <paramref name="pageUrl"/> builds the link of a page.</summary>
+    private static void RenderPager(Html html, int page, bool hasNextPage, Func<int, string> pageUrl)
+    {
+        html.Raw("<div class=\"pager\">");
+        if (page > 1)
+        {
+            html.Link(pageUrl(page - 1), "Newer");
+        }
+
+        if (hasNextPage)
+        {
+            html.Link(pageUrl(page + 1), "Older");
+        }
+
+        html.Raw("</div>");
+    }
+
+    private static string AddPage(string url, int page)
+    {
+        if (page <= 1)
+        {
+            return url;
+        }
+
+        return url + "?page=" + page.ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>A button that posts to <paramref name="action"/>; the endpoint redirects back to a page.</summary>
@@ -509,7 +653,7 @@ internal sealed class DashboardPages
             return text;
         }
 
-        return string.Concat(text.AsSpan(0, maxLength), "2026");
+        return string.Concat(text.AsSpan(0, maxLength), "\u2026");
     }
 
     private void BeginPage(Html html, string title, string? refreshSeconds)
@@ -524,6 +668,7 @@ internal sealed class DashboardPages
         html.Raw("<header><strong>").Text(_options.Title).Raw("</strong><nav>")
             .Link(_basePath + "/", "Overview").Link(JobsUrl(state: null, queue: null, page: 1), "Jobs")
             .Link(JobsUrl(JobState.DeadLettered, queue: null, page: 1), "Dead-lettered")
+            .Link(BatchesUrl(page: 1), "Batches")
             .Raw("</nav></header><main>");
     }
 
@@ -546,3 +691,9 @@ internal sealed record JobListData(JobQuery Query, IReadOnlyList<JobRecord> Jobs
 
 /// <summary>What the page of one job shows.</summary>
 internal sealed record JobDetailData(JobRecord Job, IReadOnlyList<JobHistoryEntry> History, IReadOnlyList<JobRecord> Continuations);
+
+/// <summary>What one page of the batch list shows.</summary>
+internal sealed record BatchListData(IReadOnlyList<BatchRecord> Batches, int Page, bool HasNextPage);
+
+/// <summary>What the page of one batch shows: the batch and one page of its jobs.</summary>
+internal sealed record BatchDetailData(BatchRecord Batch, IReadOnlyList<JobRecord> Jobs, int Page, bool HasNextPage);

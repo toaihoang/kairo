@@ -91,6 +91,31 @@ public sealed class JobCleanerTests : IDisposable
         Assert.NotNull(await _storage.GetAsync("succeeded", CancellationToken.None));
     }
 
+    [Fact]
+    public async Task CleanUp_DeletesCompletedBatchesAfterTheirRetention_AndKeepsRunningOnes()
+    {
+        ServiceProvider provider = CreateProvider(options => options.SucceededJobRetention = null);
+        await BecomeLeaderAsync(provider);
+        DateTimeOffset now = _time.GetUtcNow();
+        JobRecord runningJob = new JobRecord { Id = "running-job", Name = "test-job", Queue = "running-job", State = JobState.Enqueued, CreatedAt = now, DueAt = now, MaxAttempts = 1, BatchId = "running" };
+        await _storage.CreateBatchAsync(new BatchRecord { Id = "running", CreatedAt = now, JobCount = 1 }, new[] { runningJob }, CancellationToken.None);
+        await _storage.CreateBatchAsync(new BatchRecord { Id = "done", CreatedAt = now, JobCount = 1 }, new[] { runningJob with { Id = "done-job", Queue = "done-job", BatchId = "done" } }, CancellationToken.None);
+        await _storage.AcquireAsync(new AcquireRequest(new[] { "done-job" }, 1, "worker", now, TimeSpan.FromMinutes(1)), CancellationToken.None);
+        await _storage.TransitionAsync(new JobTransition { JobId = "done-job", Owner = "worker", NewState = JobState.Succeeded, Now = now }, CancellationToken.None);
+        JobCleaner cleaner = provider.GetRequiredService<JobCleaner>();
+
+        // Completed batches are kept for 7 days.
+        _time.Advance(TimeSpan.FromDays(6));
+        await cleaner.CleanUpAsync(CancellationToken.None);
+        Assert.NotNull(await _storage.GetBatchAsync("done", CancellationToken.None));
+
+        _time.Advance(TimeSpan.FromDays(2));
+        await cleaner.CleanUpAsync(CancellationToken.None);
+        Assert.Null(await _storage.GetBatchAsync("done", CancellationToken.None));
+        Assert.NotNull(await _storage.GetBatchAsync("running", CancellationToken.None));
+        Assert.NotNull(await _storage.GetAsync("done-job", CancellationToken.None));
+    }
+
     public void Dispose()
     {
         foreach (ServiceProvider provider in _providers)

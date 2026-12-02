@@ -63,6 +63,53 @@ internal sealed class JobClient : IJobClient
         where TJob : IJob<TPayload>
         => CreateContinuationAsync(typeof(TJob), parentJobId, _serializer.Serialize(payload), continueWhen, options, cancellationToken);
 
+    public Task<string> ContinueBatchWithAsync<TJob>(string batchId, ContinueWhen continueWhen = ContinueWhen.Succeeded, EnqueueOptions? options = null, CancellationToken cancellationToken = default)
+        where TJob : IJob
+        => CreateBatchContinuationAsync(typeof(TJob), batchId, payload: null, continueWhen, options, cancellationToken);
+
+    public Task<string> ContinueBatchWithAsync<TJob, TPayload>(string batchId, TPayload payload, ContinueWhen continueWhen = ContinueWhen.Succeeded, EnqueueOptions? options = null, CancellationToken cancellationToken = default)
+        where TJob : IJob<TPayload>
+        => CreateBatchContinuationAsync(typeof(TJob), batchId, _serializer.Serialize(payload), continueWhen, options, cancellationToken);
+
+    public async Task<string> StartBatchAsync(Action<IBatchBuilder> addJobs, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(addJobs);
+
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        string batchId = Guid.CreateVersion7(now).ToString("N");
+        BatchBuilder builder = new BatchBuilder(batchId, now, _registry, _jobFactory, _serializer);
+        addJobs(builder);
+
+        List<JobRecord> jobs = builder.Jobs;
+        if (jobs.Count == 0)
+        {
+            throw new ArgumentException("The batch has no jobs; add at least one.", nameof(addJobs));
+        }
+
+        BatchRecord batch = new BatchRecord { Id = batchId, CreatedAt = now, JobCount = jobs.Count };
+        using (Activity? activity = KairoTelemetry.StartCreateBatch(batchId, jobs))
+        {
+            try
+            {
+                await _storage.CreateBatchAsync(batch, jobs, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                activity?.AddException(ex);
+                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                throw;
+            }
+        }
+
+        foreach (JobRecord job in jobs)
+        {
+            _telemetry.JobCreated(job);
+        }
+
+        _signal.Notify();
+        return batchId;
+    }
+
     private Task<string> CreateAsync(
         Type jobType,
         string? payload,
@@ -70,7 +117,7 @@ internal sealed class JobClient : IJobClient
         EnqueueOptions? options,
         CancellationToken cancellationToken)
     {
-        return CreateAsync(jobType, payload, runAt, parentJobId: null, ContinueWhen.Succeeded, options, cancellationToken);
+        return CreateAsync(jobType, payload, runAt, parentJobId: null, parentBatchId: null, ContinueWhen.Succeeded, options, cancellationToken);
     }
 
     private Task<string> CreateContinuationAsync(
@@ -82,12 +129,29 @@ internal sealed class JobClient : IJobClient
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(parentJobId);
+        ValidateContinueWhen(continueWhen);
+        return CreateAsync(jobType, payload, runAt: null, parentJobId, parentBatchId: null, continueWhen, options, cancellationToken);
+    }
+
+    private Task<string> CreateBatchContinuationAsync(
+        Type jobType,
+        string batchId,
+        string? payload,
+        ContinueWhen continueWhen,
+        EnqueueOptions? options,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(batchId);
+        ValidateContinueWhen(continueWhen);
+        return CreateAsync(jobType, payload, runAt: null, parentJobId: null, batchId, continueWhen, options, cancellationToken);
+    }
+
+    private static void ValidateContinueWhen(ContinueWhen continueWhen)
+    {
         if (!Enum.IsDefined(continueWhen))
         {
             throw new ArgumentOutOfRangeException(nameof(continueWhen), continueWhen, "Unknown ContinueWhen value.");
         }
-
-        return CreateAsync(jobType, payload, runAt: null, parentJobId, continueWhen, options, cancellationToken);
     }
 
     private async Task<string> CreateAsync(
@@ -95,6 +159,7 @@ internal sealed class JobClient : IJobClient
         string? payload,
         DateTimeOffset? runAt,
         string? parentJobId,
+        string? parentBatchId,
         ContinueWhen continueWhen,
         EnqueueOptions? options,
         CancellationToken cancellationToken)
@@ -116,7 +181,7 @@ internal sealed class JobClient : IJobClient
             idempotencyKey = options.IdempotencyKey;
         }
 
-        JobRecord job = _jobFactory.Create(descriptor, payload, dueAt, now, queue, idempotencyKey, recurringJobName: null, parentJobId, continueWhen);
+        JobRecord job = _jobFactory.Create(descriptor, payload, dueAt, now, queue, idempotencyKey, recurringJobName: null, parentJobId, continueWhen, parentBatchId: parentBatchId);
         return await StoreAsync(job, cancellationToken).ConfigureAwait(false);
     }
 

@@ -11,8 +11,10 @@ internal sealed class PostgreSqlCommands
         id, name, queue, payload, state, created_at, due_at, attempt, max_attempts,
         idempotency_key, recurring_job_name, lease_owner, lease_expires_at, completed_at,
         last_error_type, last_error_message, last_error_details, parent_job_id, continue_when,
-        trace_parent, trace_state
+        trace_parent, trace_state, batch_id, parent_batch_id
         """;
+
+    private const string BatchColumns = "id, created_at, job_count, succeeded_count, failed_count, completed_at";
 
     private const string RecurringJobColumns = """
         name, job_name, cron, time_zone_id, queue, payload, misfire, prevent_overlap,
@@ -50,7 +52,8 @@ internal sealed class PostgreSqlCommands
             where job.id = expired.id
             """;
 
-        // Only dead-lettered (4) and cancelled (5) jobs; any other state returns no row.
+        // Only dead-lettered (4) and cancelled (5) jobs; any other state returns no row. A job of a batch
+        // that has not completed is uncounted, so the batch waits for its new run (BatchRules.RecordRequeuedJob).
         RequeueJob = $"""
             with requeued as (
                 update {schema}.jobs
@@ -59,11 +62,16 @@ internal sealed class PostgreSqlCommands
                     attempt = 0,
                     completed_at = null
                 where id = @id and state in (4, 5)
-                returning id, queue
+                returning id, queue, batch_id
             ),
             history as (
                 insert into {schema}.job_history (job_id, at, state, reason)
                 select id, @now, 1, @reason from requeued
+            ),
+            uncounted as (
+                update {schema}.batches
+                set failed_count = failed_count - 1
+                where id = (select batch_id from requeued) and completed_at is null
             )
             select queue from requeued
             """;
@@ -79,6 +87,7 @@ internal sealed class PostgreSqlCommands
             where (@state is null or state = @state)
               and (@queue is null or queue = @queue)
               and (@parent_job_id is null or parent_job_id = @parent_job_id)
+              and (@batch_id is null or batch_id = @batch_id)
             order by created_at desc, id desc
             offset @offset
             limit @limit
@@ -92,7 +101,7 @@ internal sealed class PostgreSqlCommands
                 insert into {schema}.jobs ({JobColumns})
                 values (@id, @name, @queue, @payload, @state, @created_at, @due_at, @attempt, @max_attempts,
                         @idempotency_key, @recurring_job_name, null, null, @completed_at, null, null, null,
-                        @parent_job_id, @continue_when, @trace_parent, @trace_state)
+                        @parent_job_id, @continue_when, @trace_parent, @trace_state, @batch_id, @parent_batch_id)
                 on conflict (idempotency_key) where idempotency_key is not null do nothing
                 returning id, state, created_at
             ),
@@ -106,6 +115,94 @@ internal sealed class PostgreSqlCommands
         // Locks the parent of a new continuation until the transaction ends. The parent's
         // transition waits for this lock, so it sees the continuation once it is committed.
         LockParentJob = $"select state from {schema}.jobs where id = @id for update";
+
+        // The same for a continuation of a batch. A shared lock: continuations created at once do not wait
+        // for each other, but the update that completes the batch waits for them.
+        LockParentBatch = $"select {BatchColumns} from {schema}.batches where id = @id for share";
+
+        CreateBatch = $"""
+            insert into {schema}.batches ({BatchColumns})
+            values (@id, @created_at, @job_count, 0, 0, null)
+            """;
+
+        // Inserts every job of a new batch, with its first history entry, in one statement: one array per
+        // column, read row by row with unnest. Returns the queues of the jobs that are due now.
+        CreateBatchJobs = $"""
+            with inserted as (
+                insert into {schema}.jobs ({JobColumns})
+                select job.id, job.name, job.queue, job.payload, job.state, job.created_at, job.due_at, job.attempt,
+                       job.max_attempts, null, job.recurring_job_name, null, null, job.completed_at, null, null, null,
+                       null, job.continue_when, job.trace_parent, job.trace_state, @batch_id, null
+                from unnest(@ids, @names, @queues, @payloads, @states, @created_ats, @due_ats, @attempts,
+                            @max_attempts, @recurring_job_names, @completed_ats, @continue_whens, @trace_parents, @trace_states)
+                     as job(id, name, queue, payload, state, created_at, due_at, attempt,
+                            max_attempts, recurring_job_name, completed_at, continue_when, trace_parent, trace_state)
+                returning id, state, created_at, queue
+            ),
+            history as (
+                insert into {schema}.job_history (job_id, at, state)
+                select id, created_at, state from inserted
+            )
+            select distinct queue from inserted where state = 1
+            """;
+
+        GetBatch = $"select {BatchColumns} from {schema}.batches where id = @id";
+
+        ListBatches = $"""
+            select {BatchColumns}
+            from {schema}.batches
+            order by created_at desc, id desc
+            offset @offset
+            limit @limit
+            """;
+
+        // SKIP LOCKED, as for jobs: two cleaners at once delete different batches.
+        DeleteFinishedBatches = $"""
+            with expired as (
+                select id
+                from {schema}.batches
+                where completed_at < @completed_before
+                order by completed_at, id
+                limit @max_count
+                for update skip locked
+            )
+            delete from {schema}.batches as batch
+            using expired
+            where batch.id = expired.id
+            """;
+
+        // Counts a finished job of a batch (BatchRules.RecordFinishedJob). The row lock makes jobs that finish
+        // at once count one after the other; the right-hand sides read the counts before this update, so the
+        // job that brings the total to job_count completes the batch. A completed batch is not changed and
+        // returns no row.
+        CountFinishedBatchJob = $"""
+            update {schema}.batches
+            set succeeded_count = succeeded_count + @succeeded,
+                failed_count = failed_count + @failed,
+                completed_at = case when succeeded_count + failed_count + 1 >= job_count then @now else null end
+            where id = @id and completed_at is null
+            returning {BatchColumns}
+            """;
+
+        // Enqueues or cancels the awaiting continuations of a batch that completed as @parent_state
+        // (BatchRules.GetOutcome). Returns the changed jobs, so cancelled ones can resolve their own continuations.
+        ResolveBatchContinuations = $"""
+            with resolved as (
+                update {schema}.jobs as job
+                set state = case when {ContinuationRuns} then 1 else 5 end,
+                    due_at = case when {ContinuationRuns} then @now else job.due_at end,
+                    completed_at = case when {ContinuationRuns} then null else @now end
+                where job.parent_batch_id = @batch_id and job.state = 6
+                returning job.id, job.state, job.queue
+            ),
+            history as (
+                insert into {schema}.job_history (job_id, at, state, reason)
+                select id, @now, state,
+                       case when state = 1 then @released_reason else @cancelled_reason end
+                from resolved
+            )
+            select id, state, queue from resolved
+            """;
 
         // Enqueues or cancels the awaiting continuations of parents that ended in @parent_state.
         // Returns the changed jobs, so cancelled ones can resolve their own continuations.
@@ -187,14 +284,14 @@ internal sealed class PostgreSqlCommands
                     last_error_message = case when @has_error then @error_message else last_error_message end,
                     last_error_details = case when @has_error then @error_details else last_error_details end
                 where id = @id and state = 2 and lease_owner = @owner
-                returning id, queue
+                returning id, queue, batch_id
             ),
             history as (
                 insert into {schema}.job_history (job_id, at, state, owner, reason, error_type, error_message, error_details)
                 select id, @now, @new_state, @owner, @reason, @error_type, @error_message, @error_details
                 from updated
             )
-            select queue from updated
+            select queue, batch_id from updated
             """;
 
         GetJob = $"select {JobColumns} from {schema}.jobs where id = @id";
@@ -307,6 +404,22 @@ internal sealed class PostgreSqlCommands
     public string FindJobIdByIdempotencyKey { get; }
 
     public string LockParentJob { get; }
+
+    public string LockParentBatch { get; }
+
+    public string CreateBatch { get; }
+
+    public string CreateBatchJobs { get; }
+
+    public string GetBatch { get; }
+
+    public string ListBatches { get; }
+
+    public string DeleteFinishedBatches { get; }
+
+    public string CountFinishedBatchJob { get; }
+
+    public string ResolveBatchContinuations { get; }
 
     public string ResolveContinuations { get; }
 

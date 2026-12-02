@@ -418,3 +418,61 @@ Kairo.JobOptions.ConcurrencyRetryDelay.set -> void
 Kairo.JobOptions.LimitConcurrency(int maxConcurrent) -> Kairo.JobOptions!
 Kairo.JobOptions.LimitConcurrency<TPayload>(System.Func<TPayload, string!>! keySelector, int maxConcurrent = 1) -> Kairo.JobOptions!
 static Kairo.Storage.KairoLocks.ConcurrencySlot(string! jobName, string! key, int slot) -> string!
+Kairo.KairoOptions.CompletedBatchRetention.get -> System.TimeSpan?
+Kairo.KairoOptions.CompletedBatchRetention.set -> void
+Kairo.Storage.BatchQuery
+Kairo.Storage.BatchQuery.<Clone>$() -> Kairo.Storage.BatchQuery!
+Kairo.Storage.BatchQuery.BatchQuery() -> void
+Kairo.Storage.BatchQuery.Equals(Kairo.Storage.BatchQuery? other) -> bool
+Kairo.Storage.BatchQuery.Limit.get -> int
+Kairo.Storage.BatchQuery.Limit.init -> void
+Kairo.Storage.BatchQuery.Offset.get -> int
+Kairo.Storage.BatchQuery.Offset.init -> void
+Kairo.Storage.BatchQuery.Validate() -> void
+Kairo.Storage.BatchRecord
+Kairo.Storage.BatchRecord.<Clone>$() -> Kairo.Storage.BatchRecord!
+Kairo.Storage.BatchRecord.BatchRecord() -> void
+Kairo.Storage.BatchRecord.CompletedAt.get -> System.DateTimeOffset?
+Kairo.Storage.BatchRecord.CompletedAt.init -> void
+Kairo.Storage.BatchRecord.CreatedAt.get -> System.DateTimeOffset
+Kairo.Storage.BatchRecord.CreatedAt.init -> void
+Kairo.Storage.BatchRecord.Equals(Kairo.Storage.BatchRecord? other) -> bool
+Kairo.Storage.BatchRecord.FailedCount.get -> int
+Kairo.Storage.BatchRecord.FailedCount.init -> void
+Kairo.Storage.BatchRecord.Id.get -> string!
+Kairo.Storage.BatchRecord.Id.init -> void
+Kairo.Storage.BatchRecord.JobCount.get -> int
+Kairo.Storage.BatchRecord.JobCount.init -> void
+Kairo.Storage.BatchRecord.SucceededCount.get -> int
+Kairo.Storage.BatchRecord.SucceededCount.init -> void
+Kairo.Storage.BatchRules
+Kairo.Storage.IJobStorage.CreateBatchAsync(Kairo.Storage.BatchRecord! batch, System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! jobs, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Kairo.Storage.IJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
+Kairo.Storage.IJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
+Kairo.Storage.IJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!
+Kairo.Storage.JobQuery.BatchId.get -> string?
+Kairo.Storage.JobQuery.BatchId.init -> void
+Kairo.Storage.JobRecord.BatchId.get -> string?
+Kairo.Storage.JobRecord.BatchId.init -> void
+Kairo.Storage.JobRecord.ParentBatchId.get -> string?
+Kairo.Storage.JobRecord.ParentBatchId.init -> void
+const Kairo.Storage.BatchQuery.MaxLimit = 500 -> int
+const Kairo.Storage.BatchRules.MaxJobCount = 1000 -> int
+override Kairo.Storage.BatchQuery.Equals(object? obj) -> bool
+override Kairo.Storage.BatchQuery.GetHashCode() -> int
+override Kairo.Storage.BatchQuery.ToString() -> string!
+override Kairo.Storage.BatchRecord.Equals(object? obj) -> bool
+override Kairo.Storage.BatchRecord.GetHashCode() -> int
+override Kairo.Storage.BatchRecord.ToString() -> string!
+static Kairo.Storage.BatchQuery.operator !=(Kairo.Storage.BatchQuery? left, Kairo.Storage.BatchQuery? right) -> bool
+static Kairo.Storage.BatchQuery.operator ==(Kairo.Storage.BatchQuery? left, Kairo.Storage.BatchQuery? right) -> bool
+static Kairo.Storage.BatchRecord.operator !=(Kairo.Storage.BatchRecord? left, Kairo.Storage.BatchRecord? right) -> bool
+static Kairo.Storage.BatchRecord.operator ==(Kairo.Storage.BatchRecord? left, Kairo.Storage.BatchRecord? right) -> bool
+static Kairo.Storage.BatchRules.DescribeOutcome(Kairo.Storage.BatchRecord! batch) -> string!
+static Kairo.Storage.BatchRules.GetOutcome(Kairo.Storage.BatchRecord! batch) -> Kairo.JobState
+static Kairo.Storage.BatchRules.RecordFinishedJob(Kairo.Storage.BatchRecord! batch, Kairo.JobState jobState, System.DateTimeOffset now) -> Kairo.Storage.BatchRecord!
+static Kairo.Storage.BatchRules.RecordRequeuedJob(Kairo.Storage.BatchRecord! batch) -> Kairo.Storage.BatchRecord!
+static Kairo.Storage.BatchRules.ResolveContinuation(Kairo.Storage.JobRecord! continuation, Kairo.Storage.BatchRecord! batch, System.DateTimeOffset now) -> Kairo.Storage.ResolvedContinuation!
+static Kairo.Storage.BatchRules.ValidateNewBatch(Kairo.Storage.BatchRecord! batch, System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! jobs) -> void
+static Kairo.Storage.BatchRules.CancelledReason(Kairo.Storage.BatchRecord! batch) -> string!
+static Kairo.Storage.BatchRules.ReleasedReason(Kairo.Storage.BatchRecord! batch) -> string!

@@ -84,4 +84,7 @@ internal static partial class Log
 
     [LoggerMessage(27, LogLevel.Warning, "Job {JobId} lost its concurrency slot, which expired and was taken by another job; it is stopped.")]
     public static partial void ConcurrencySlotLost(ILogger logger, string jobId);
+
+    [LoggerMessage(28, LogLevel.Information, "Deleted {Count} completed batch(es) older than their retention of {Retention}.")]
+    public static partial void BatchesDeleted(ILogger logger, int count, TimeSpan retention);
 }

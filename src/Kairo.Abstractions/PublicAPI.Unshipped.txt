@@ -66,3 +66,17 @@ Kairo.JobState.Succeeded = 3 -> Kairo.JobState
 Kairo.JobStateExtensions
 static Kairo.JobStateExtensions.IsTerminal(this Kairo.JobState state) -> bool
 static Kairo.JobStateExtensions.IsWaiting(this Kairo.JobState state) -> bool
+Kairo.IBatchBuilder
+Kairo.IBatchBuilder.Enqueue<TJob, TPayload>(TPayload payload, Kairo.EnqueueOptions? options = null) -> string!
+Kairo.IBatchBuilder.Enqueue<TJob>(Kairo.EnqueueOptions? options = null) -> string!
+Kairo.IBatchBuilder.Schedule<TJob, TPayload>(TPayload payload, System.DateTimeOffset runAt, Kairo.EnqueueOptions? options = null) -> string!
+Kairo.IBatchBuilder.Schedule<TJob, TPayload>(TPayload payload, System.TimeSpan delay, Kairo.EnqueueOptions? options = null) -> string!
+Kairo.IBatchBuilder.Schedule<TJob>(System.DateTimeOffset runAt, Kairo.EnqueueOptions? options = null) -> string!
+Kairo.IBatchBuilder.Schedule<TJob>(System.TimeSpan delay, Kairo.EnqueueOptions? options = null) -> string!
+Kairo.IJobClient.ContinueBatchWithAsync<TJob, TPayload>(string! batchId, TPayload payload, Kairo.ContinueWhen continueWhen = Kairo.ContinueWhen.Succeeded, Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.ContinueBatchWithAsync<TJob>(string! batchId, Kairo.ContinueWhen continueWhen = Kairo.ContinueWhen.Succeeded, Kairo.EnqueueOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.IJobClient.StartBatchAsync(System.Action<Kairo.IBatchBuilder!>! addJobs, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<string!>!
+Kairo.JobContext.BatchId.get -> string?
+Kairo.JobContext.BatchId.init -> void
+Kairo.JobContext.ParentBatchId.get -> string?
+Kairo.JobContext.ParentBatchId.init -> void
