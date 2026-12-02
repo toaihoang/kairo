@@ -1,0 +1,25 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Kairo against other .NET schedulers on the same PostgreSQL. Kept apart from Kairo.Benchmarks, so their
+       dependencies stay out of it. Hangfire and Quartz are not trim-safe, which does not matter for a benchmark. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kairo.Core\Kairo.Core.csproj" />
+    <ProjectReference Include="..\..\src\Kairo.Storage.PostgreSql\Kairo.Storage.PostgreSql.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Hangfire.Core" />
+    <PackageReference Include="Hangfire.NetCore" />
+    <PackageReference Include="Hangfire.PostgreSql" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <!-- Lifts Hangfire's Newtonsoft.Json dependency to a version without known vulnerabilities. -->
+    <PackageReference Include="Newtonsoft.Json" />
+    <PackageReference Include="Quartz" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+  </ItemGroup>
+
+</Project>

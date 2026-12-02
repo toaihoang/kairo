@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Kairo.Benchmarks.Comparison/Kairo.Benchmarks.Comparison.csproj" />
     <Project Path="benchmarks/Kairo.Benchmarks/Kairo.Benchmarks.csproj" />
   </Folder>
   <Folder Name="/samples/">

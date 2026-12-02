@@ -22,7 +22,7 @@ The first release, 0.1.0.
 - **Concurrency limits:** `LimitConcurrency(n)` for a job type, or `LimitConcurrency<TPayload>(key, n)` per key, across all servers; a job without a free slot waits without using an attempt.
 - **EF Core:** `Kairo.EntityFrameworkCore.PostgreSql` and `.SqlServer` add `migrationBuilder.CreateKairoSchema()` and `Database.EnlistKairoTransaction()`.
 - **Migration scripts:** `GenerateMigrationScript(..., inTransaction: false)` for callers that already run a transaction, and `LatestSchemaVersion`.
-- **Benchmarks:** storage operations and end-to-end throughput for every storage.
+- **Benchmarks:** storage operations and end-to-end throughput for every storage, and a comparison with Hangfire and Quartz.NET.
 
 ### Changed
 - **SQL Server:** taking and finishing jobs no longer create tempdb objects (table variables, table-valued parameters for one queue), which were the bottleneck at a few hundred jobs per second. History is written with `OUTPUT ... INTO`, so migration 0002 drops the history table's foreign key.
