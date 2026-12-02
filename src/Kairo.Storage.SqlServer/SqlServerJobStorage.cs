@@ -73,13 +73,29 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         return RunAsync(
             async (connection, transaction) =>
             {
-                await using SqlCommand command = new SqlCommand(_commands.AcquireJobs, connection, transaction);
-                SqlServerParameters.AddTextList(command, "queues", _commands.Schema, request.Queues);
+                // One queue, as every worker asks for, needs no table-valued parameter (a tempdb object).
+                SqlCommand command;
+                if (request.Queues.Count == 1)
+                {
+                    command = new SqlCommand(_commands.AcquireFromQueue, connection, transaction);
+                    SqlServerParameters.AddText(command, "queue", request.Queues[0]);
+                }
+                else
+                {
+                    command = new SqlCommand(_commands.AcquireFromQueues, connection, transaction);
+                    SqlServerParameters.AddTextList(command, "queues", _commands.Schema, request.Queues);
+                }
+
+                await using SqlCommand disposeCommand = command;
                 SqlServerParameters.AddTime(command, "now", request.Now);
                 SqlServerParameters.AddInteger(command, "max_count", request.MaxCount);
                 SqlServerParameters.AddText(command, "owner", request.Owner);
                 SqlServerParameters.AddTime(command, "lease_expires_at", request.Now + request.LeaseDuration);
-                return await ReadJobsAsync(command, cancellationToken).ConfigureAwait(false);
+
+                // OUTPUT gives the rows in no particular order: oldest due time first, as the other storages.
+                List<JobRecord> jobs = (await ReadJobsAsync(command, cancellationToken).ConfigureAwait(false)).ToList();
+                jobs.Sort(CompareByDueTime);
+                return (IReadOnlyList<JobRecord>)jobs;
             },
             cancellationToken);
     }
@@ -126,13 +142,13 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         return RunAsync(
             async (connection, transaction) =>
             {
-                bool updated = await UpdateTransitionedJobAsync(connection, transaction, transition, completedAt, cancellationToken).ConfigureAwait(false);
-                if (updated && transition.NewState.IsTerminal())
+                TransitionOutcome outcome = await UpdateTransitionedJobAsync(connection, transaction, transition, completedAt, cancellationToken).ConfigureAwait(false);
+                if (outcome.HasAwaitingContinuations && transition.NewState.IsTerminal())
                 {
                     await ResolveContinuationsAsync(connection, transaction, transition.JobId, transition.NewState, transition.Now, cancellationToken).ConfigureAwait(false);
                 }
 
-                return updated;
+                return outcome.Updated;
             },
             cancellationToken);
     }
@@ -724,7 +740,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         }
     }
 
-    private async Task<bool> UpdateTransitionedJobAsync(
+    private async Task<TransitionOutcome> UpdateTransitionedJobAsync(
         SqlConnection connection,
         SqlTransaction transaction,
         JobTransition transition,
@@ -742,8 +758,22 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         SqlServerParameters.AddLongText(command, "reason", transition.Reason);
         AddErrorParameters(command, transition.Error);
 
-        object? queue = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return queue is not null;
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        bool updated = !reader.IsDBNull(0);
+        bool hasAwaitingContinuations = reader.GetInt32(1) == 1;
+        return new TransitionOutcome(updated, hasAwaitingContinuations);
+    }
+
+    private static int CompareByDueTime(JobRecord first, JobRecord second)
+    {
+        int byDueAt = first.DueAt.CompareTo(second.DueAt);
+        if (byDueAt != 0)
+        {
+            return byDueAt;
+        }
+
+        return string.CompareOrdinal(first.Id, second.Id);
     }
 
     /// <summary>
@@ -783,4 +813,7 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
             parentState = JobState.Cancelled;
         }
     }
+
+    /// <summary>Whether the transition happened, and whether the job has continuations to resolve.</summary>
+    private sealed record TransitionOutcome(bool Updated, bool HasAwaitingContinuations);
 }

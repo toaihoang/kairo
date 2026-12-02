@@ -18,3 +18,7 @@ The first release, 0.1.0.
 - **Dashboard:** `MapKairoDashboard()`, with job counts, the job list, job history, servers, recurring jobs and actions. Local requests only by default, no scripts, cross-site requests refused.
 - **Testing:** `KairoTestHost` runs jobs on a fake clock.
 - **Packages:** XML docs, SourceLink, symbol packages and tracked public APIs.
+- **Benchmarks:** storage operations and end-to-end throughput for every storage.
+
+### Changed
+- **SQL Server:** taking and finishing jobs no longer create tempdb objects (table variables, table-valued parameters for one queue), which were the bottleneck at a few hundred jobs per second. History is written with `OUTPUT ... INTO`, so migration 0002 drops the history table's foreign key.

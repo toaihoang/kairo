@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Kairo.Benchmarks/Kairo.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Kairo.Samples.MinimalApi/Kairo.Samples.MinimalApi.csproj" />
   </Folder>

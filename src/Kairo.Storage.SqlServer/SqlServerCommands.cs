@@ -14,6 +14,9 @@ namespace Kairo.Storage.SqlServer;
 /// Rows are always found by seeks: candidates through their filtered index (an INDEX hint, since on small
 /// tables the optimizer prefers a scan), then changed through the primary key (FORCESEEK). An update that
 /// scans the table locks every row it reads, and two such updates deadlock each other.
+/// The commands that run for every job (create, acquire, transition) use no table variable or table-valued
+/// parameter: each of those is created in tempdb, and at a few hundred jobs per second the latch on tempdb's
+/// metadata became the bottleneck. They write history with OUTPUT ... INTO job_history instead.
 /// </remarks>
 internal sealed class SqlServerCommands
 {
@@ -42,6 +45,7 @@ internal sealed class SqlServerCommands
     {
         Schema = schema;
         string s = "[" + schema + "]";
+        string insertedJobColumns = string.Join(", ", JobColumns.Split(',').Select(column => "inserted." + column.Trim()));
 
         // The existing job of the idempotency key wins. UPDLOCK + HOLDLOCK locks the key, even when no job has it
         // yet, so two transactions with the same key cannot both insert.
@@ -80,43 +84,11 @@ internal sealed class SqlServerCommands
         // this lock, so it sees the continuation once it is committed.
         LockParentJob = $"select state from {s}.jobs with (updlock, holdlock, rowlock) where id = @id";
 
-        // Two narrow reads instead of one with OR, so each seeks its filtered index (waiting jobs, or processing
-        // jobs by lease expiry) and locks only the rows it takes. UPDLOCK keeps those rows locked until the update.
-        AcquireJobs = $"""
-            set nocount on;
-            declare @candidates table (id nvarchar(64) {Binary} not null primary key, due_at datetimeoffset(7) not null);
-            declare @taken table (id nvarchar(64) {Binary} not null primary key, previous_state smallint not null);
-
-            insert into @candidates (id, due_at)
-            select top (@max_count) id, due_at
-            from {s}.jobs with (index(ix_jobs_waiting), updlock, readpast, rowlock, readcommittedlock)
-            where queue in (select value from @queues) and state in (0, 1) and due_at <= @now
-            order by due_at, id;
-
-            insert into @candidates (id, due_at)
-            select top (@max_count) id, due_at
-            from {s}.jobs with (index(ix_jobs_processing), updlock, readpast, rowlock, readcommittedlock)
-            where state = 2 and lease_expires_at <= @now and queue in (select value from @queues)
-            order by lease_expires_at, id;
-
-            update job
-            set state = 2,
-                attempt = job.attempt + 1,
-                lease_owner = @owner,
-                lease_expires_at = @lease_expires_at
-            output inserted.id, deleted.state into @taken (id, previous_state)
-            from {s}.jobs as job with (forceseek)
-            inner join (select top (@max_count) id from @candidates order by due_at, id) as picked on picked.id = job.id;
-
-            insert into {s}.job_history (job_id, at, state, owner, reason)
-            select id, @now, 2, @owner, case when previous_state = 2 then N'The previous lease expired.' else null end
-            from @taken;
-
-            select {JobColumns}
-            from {s}.jobs
-            where id in (select id from @taken)
-            order by due_at, id;
-            """;
+        // Takes the expired leases first, then the due jobs, each through its filtered index, in one statement.
+        // UPDLOCK + READPAST in the inner reads skip the rows that other workers are taking. The history goes to
+        // job_history with OUTPUT ... INTO, and the taken jobs come back with the second OUTPUT.
+        AcquireFromQueue = Acquire(s, "queue = @queue", insertedJobColumns);
+        AcquireFromQueues = Acquire(s, "queue in (select value from @queues)", insertedJobColumns);
 
         RenewLeases = $"""
             set nocount on;
@@ -128,14 +100,17 @@ internal sealed class SqlServerCommands
             where job.state = 2 and job.lease_owner = @owner;
             """;
 
-        // Only the current lease owner may move a processing job; otherwise no row comes back.
-        // An error replaces the stored one; no error keeps it.
+        // Only the current lease owner may move a processing job; otherwise the queue comes back as null.
+        // An error replaces the stored one; no error keeps it. The second column says whether the job has awaiting
+        // continuations: it is read in a statement after the update, which waited for the lock of any continuation
+        // being created, so it sees that continuation.
         TransitionJob = $"""
             set nocount on;
-            declare @updated table (queue nvarchar(100) {Binary} not null);
+            declare @queue nvarchar(100);
 
             update {s}.jobs
-            set state = @new_state,
+            set @queue = queue,
+                state = @new_state,
                 due_at = coalesce(@due_at, due_at),
                 attempt = case when @undo_attempt = 1 then attempt - 1 else attempt end,
                 lease_owner = null,
@@ -144,14 +119,14 @@ internal sealed class SqlServerCommands
                 last_error_type = case when @has_error = 1 then @error_type else last_error_type end,
                 last_error_message = case when @has_error = 1 then @error_message else last_error_message end,
                 last_error_details = case when @has_error = 1 then @error_details else last_error_details end
-            output inserted.queue into @updated (queue)
+            output inserted.id, @now, @new_state, @owner, @reason, @error_type, @error_message, @error_details
+              into {s}.job_history (job_id, at, state, owner, reason, error_type, error_message, error_details)
             where id = @id and state = 2 and lease_owner = @owner;
 
-            if exists (select 1 from @updated)
-                insert into {s}.job_history (job_id, at, state, owner, reason, error_type, error_message, error_details)
-                values (@id, @now, @new_state, @owner, @reason, @error_type, @error_message, @error_details);
-
-            select queue from @updated;
+            select @queue,
+                   case when @queue is not null and exists (
+                       select 1 from {s}.jobs with (index(ix_jobs_awaiting)) where parent_job_id = @id and state = 6)
+                   then 1 else 0 end;
             """;
 
         // Enqueues or cancels the awaiting continuations of parents that ended in @parent_state, and returns
@@ -322,6 +297,11 @@ internal sealed class SqlServerCommands
             where state = @state and state in (3, 4, 5) and completed_at < @completed_before
             order by completed_at, id;
 
+            -- The history has no foreign key to cascade over (see the migration 0002).
+            delete history
+            from {s}.job_history as history
+            inner join @expired as expired on expired.id = history.job_id;
+
             delete job
             from {s}.jobs as job with (forceseek)
             inner join @expired as expired on expired.id = job.id;
@@ -359,7 +339,11 @@ internal sealed class SqlServerCommands
 
     public string LockParentJob { get; }
 
-    public string AcquireJobs { get; }
+    /// <summary>Acquire for one queue (@queue), the common case: no table-valued parameter.</summary>
+    public string AcquireFromQueue { get; }
+
+    /// <summary>Acquire for several queues (@queues, a table-valued parameter).</summary>
+    public string AcquireFromQueues { get; }
 
     public string RenewLeases { get; }
 
@@ -394,6 +378,44 @@ internal sealed class SqlServerCommands
     public string RemoveServer { get; }
 
     public string RemoveDeadServers { get; }
+
+    private static string Acquire(string s, string queueFilter, string insertedJobColumns)
+    {
+        return $"""
+            set nocount on;
+            update job
+            set state = 2,
+                attempt = job.attempt + 1,
+                lease_owner = @owner,
+                lease_expires_at = @lease_expires_at
+            output inserted.id, @now, 2, @owner,
+                   case when deleted.state = 2 then N'The previous lease expired.' else null end
+              into {s}.job_history (job_id, at, state, owner, reason)
+            output {insertedJobColumns}
+            from {s}.jobs as job with (forceseek)
+            inner join (
+                select top (@max_count) candidate.id
+                from (
+                    select expired.id, 0 as priority, expired.due_at
+                    from (
+                        select top (@max_count) id, due_at
+                        from {s}.jobs with (index(ix_jobs_processing), updlock, readpast, rowlock, readcommittedlock)
+                        where state = 2 and lease_expires_at <= @now and {queueFilter}
+                        order by lease_expires_at, id
+                    ) as expired
+                    union all
+                    select due.id, 1 as priority, due.due_at
+                    from (
+                        select top (@max_count) id, due_at
+                        from {s}.jobs with (index(ix_jobs_waiting), updlock, readpast, rowlock, readcommittedlock)
+                        where {queueFilter} and state in (0, 1) and due_at <= @now
+                        order by due_at, id
+                    ) as due
+                ) as candidate
+                order by candidate.priority, candidate.due_at, candidate.id
+            ) as picked on picked.id = job.id;
+            """;
+    }
 
     public string CountJobs { get; }
 
