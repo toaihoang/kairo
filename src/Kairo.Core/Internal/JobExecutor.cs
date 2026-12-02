@@ -16,6 +16,8 @@ internal sealed class JobExecutor
     private readonly IJobStorage _storage;
     private readonly JobSignal _signal;
     private readonly KairoTelemetry _telemetry;
+    private readonly KairoSerializer _serializer;
+    private readonly ConcurrencySlots _concurrencySlots;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<JobExecutor> _logger;
 
@@ -25,6 +27,8 @@ internal sealed class JobExecutor
         IJobStorage storage,
         JobSignal signal,
         KairoTelemetry telemetry,
+        KairoSerializer serializer,
+        ConcurrencySlots concurrencySlots,
         TimeProvider timeProvider,
         ILogger<JobExecutor> logger)
     {
@@ -33,6 +37,8 @@ internal sealed class JobExecutor
         _storage = storage;
         _signal = signal;
         _telemetry = telemetry;
+        _serializer = serializer;
+        _concurrencySlots = concurrencySlots;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -77,6 +83,61 @@ internal sealed class JobExecutor
             return new RunResult(KairoTelemetry.OutcomeDeadLettered, new InvalidOperationException(reason));
         }
 
+        ConcurrencyLimit? limit = descriptor.Options.ConcurrencyLimit;
+        if (limit is null)
+        {
+            return await RunJobAsync(job, owner, descriptor, leaseLost, shutdown).ConfigureAwait(false);
+        }
+
+        return await RunWithinConcurrencyLimitAsync(job, owner, descriptor, limit, leaseLost, shutdown).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs the job only when it can take a slot of its concurrency limit; otherwise it waits and tries again later.</summary>
+    private async Task<RunResult> RunWithinConcurrencyLimitAsync(
+        JobRecord job,
+        string owner,
+        JobDescriptor descriptor,
+        ConcurrencyLimit limit,
+        CancellationToken leaseLost,
+        CancellationToken shutdown)
+    {
+        string key;
+        try
+        {
+            key = limit.GetKey(job.Payload, _serializer);
+        }
+#pragma warning disable CA1031 // The key selector is user code; a failure is recorded like a failed run.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            string keyFailureOutcome = await FailAsync(job, owner, descriptor, ex).ConfigureAwait(false);
+            return new RunResult(keyFailureOutcome, ex);
+        }
+
+        bool acquired = await _concurrencySlots.TryAcquireAsync(job, limit, key, CancellationToken.None).ConfigureAwait(false);
+        if (!acquired)
+        {
+            await WaitForSlotAsync(job, owner, descriptor, limit, key).ConfigureAwait(false);
+            return new RunResult(KairoTelemetry.OutcomeThrottled, Error: null);
+        }
+
+        try
+        {
+            return await RunJobAsync(job, owner, descriptor, leaseLost, shutdown).ConfigureAwait(false);
+        }
+        finally
+        {
+            await _concurrencySlots.ReleaseAsync(job.Id).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<RunResult> RunJobAsync(
+        JobRecord job,
+        string owner,
+        JobDescriptor descriptor,
+        CancellationToken leaseLost,
+        CancellationToken shutdown)
+    {
         using CancellationTokenSource? timeout = CreateTimeout(descriptor);
         CancellationToken timeoutToken = CancellationToken.None;
         if (timeout is not null)
@@ -238,6 +299,35 @@ internal sealed class JobExecutor
         }).ConfigureAwait(false);
 
         Log.JobRejected(_logger, job.Id, reason);
+    }
+
+    /// <summary>
+    /// All slots of the job's concurrency limit are taken: the job tries again after ConcurrencyRetryDelay,
+    /// and the attempt does not count.
+    /// </summary>
+    private async Task WaitForSlotAsync(JobRecord job, string owner, JobDescriptor descriptor, ConcurrencyLimit limit, string key)
+    {
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        DateTimeOffset dueAt = now + descriptor.Options.ConcurrencyRetryDelay;
+
+        string reason = $"The concurrency limit of {limit.MaxConcurrent} is reached; waiting for a free slot.";
+        if (key.Length > 0)
+        {
+            reason = $"The concurrency limit of {limit.MaxConcurrent} for key '{key}' is reached; waiting for a free slot.";
+        }
+
+        await TransitionAsync(new JobTransition
+        {
+            JobId = job.Id,
+            Owner = owner,
+            NewState = JobState.Scheduled,
+            Now = now,
+            DueAt = dueAt,
+            UndoAttempt = true,
+            Reason = reason,
+        }).ConfigureAwait(false);
+
+        Log.JobThrottled(_logger, job.Id, job.Name, dueAt);
     }
 
     /// <summary>Gives the job back to its queue without counting the attempt.</summary>

@@ -1,3 +1,5 @@
+using Kairo.Internal;
+
 namespace Kairo;
 
 /// <summary>
@@ -19,6 +21,46 @@ public sealed class JobOptions
 
     /// <summary>Decides whether an exception is retried. When <see langword="null"/>, every exception is retried.</summary>
     public Func<Exception, bool>? RetryWhen { get; set; }
+
+    /// <summary>
+    /// How long a job waits before it tries again when its concurrency limit is reached
+    /// (see <see cref="LimitConcurrency(int)"/>). The wait does not count as an attempt.
+    /// </summary>
+    public TimeSpan ConcurrencyRetryDelay { get; set; } = TimeSpan.FromSeconds(5);
+
+    internal ConcurrencyLimit? ConcurrencyLimit { get; private set; }
+
+    /// <summary>
+    /// Lets at most <paramref name="maxConcurrent"/> jobs of this type run at the same time, on all servers together.
+    /// <c>LimitConcurrency(1)</c> makes the job a mutex: a second run waits until the first ends.
+    /// </summary>
+    public JobOptions LimitConcurrency(int maxConcurrent)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxConcurrent, 1);
+        ConcurrencyLimit = new ConcurrencyLimit(maxConcurrent, payloadType: null, keySelector: null);
+        return this;
+    }
+
+    /// <summary>
+    /// Lets at most <paramref name="maxConcurrent"/> jobs of this type run at the same time for each key that
+    /// <paramref name="keySelector"/> returns, on all servers together. For example, one import per customer:
+    /// <c>LimitConcurrency&lt;Import&gt;(import =&gt; import.CustomerId, 1)</c>. Jobs with different keys run in parallel.
+    /// </summary>
+    /// <typeparam name="TPayload">The job's payload type, as in <c>AddJob&lt;TJob, TPayload&gt;</c>.</typeparam>
+    public JobOptions LimitConcurrency<TPayload>(Func<TPayload, string> keySelector, int maxConcurrent = 1)
+    {
+        ArgumentNullException.ThrowIfNull(keySelector);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxConcurrent, 1);
+
+        string SelectKey(string? payload, KairoSerializer serializer)
+        {
+            TPayload value = serializer.Deserialize<TPayload>(payload);
+            return keySelector(value);
+        }
+
+        ConcurrencyLimit = new ConcurrencyLimit(maxConcurrent, typeof(TPayload), SelectKey);
+        return this;
+    }
 
     internal bool ShouldRetry(Exception exception)
     {

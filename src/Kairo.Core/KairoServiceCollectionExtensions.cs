@@ -48,6 +48,7 @@ public static class KairoServiceCollectionExtensions
         services.AddSingleton<JobFactory>();
         services.AddSingleton<JobSignal>();
         services.AddSingleton<RunningJobs>();
+        services.AddSingleton<ConcurrencySlots>();
         services.AddSingleton<KairoServerContext>();
         services.AddSingleton<JobExecutor>();
         services.AddSingleton<LeaseRenewer>();

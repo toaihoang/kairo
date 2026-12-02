@@ -12,6 +12,7 @@ internal sealed class LeaseRenewer
     private readonly KairoServerContext _server;
     private readonly IJobStorage _storage;
     private readonly RunningJobs _runningJobs;
+    private readonly ConcurrencySlots _concurrencySlots;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LeaseRenewer> _logger;
 
@@ -19,12 +20,14 @@ internal sealed class LeaseRenewer
         KairoServerContext server,
         IJobStorage storage,
         RunningJobs runningJobs,
+        ConcurrencySlots concurrencySlots,
         TimeProvider timeProvider,
         ILogger<LeaseRenewer> logger)
     {
         _server = server;
         _storage = storage;
         _runningJobs = runningJobs;
+        _concurrencySlots = concurrencySlots;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -55,10 +58,14 @@ internal sealed class LeaseRenewer
         }
 
         IReadOnlyCollection<string> renewedJobIds;
+        List<string> jobsWithoutSlot;
         try
         {
             DateTimeOffset expiresAt = _timeProvider.GetUtcNow() + _server.Options.LeaseDuration;
             renewedJobIds = await _storage.RenewLeasesAsync(_server.Owner, jobIds, expiresAt, cancellationToken).ConfigureAwait(false);
+
+            // The concurrency slots of the running jobs expire like their leases, so they are renewed together.
+            jobsWithoutSlot = await _concurrencySlots.RenewAsync(jobIds, expiresAt, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -79,6 +86,13 @@ internal sealed class LeaseRenewer
             {
                 _runningJobs.SignalLeaseLost(jobId);
             }
+        }
+
+        // Another job holds the slot now, so this one must stop to keep within the limit.
+        foreach (string jobId in jobsWithoutSlot)
+        {
+            Log.ConcurrencySlotLost(_logger, jobId);
+            _runningJobs.SignalLeaseLost(jobId);
         }
     }
 }

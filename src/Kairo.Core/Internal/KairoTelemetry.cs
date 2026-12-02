@@ -15,6 +15,7 @@ internal sealed class KairoTelemetry : IDisposable
     public const string OutcomeDeadLettered = "dead_lettered";
     public const string OutcomeReleased = "released";
     public const string OutcomeLeaseLost = "lease_lost";
+    public const string OutcomeThrottled = "throttled";
 
     private const string JobNameTag = "kairo.job.name";
     private const string QueueTag = "kairo.job.queue";

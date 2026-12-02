@@ -78,4 +78,10 @@ internal static partial class Log
 
     [LoggerMessage(25, LogLevel.Error, "Deleting old finished jobs failed; it will be tried again on the next run.")]
     public static partial void CleanupFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(26, LogLevel.Debug, "Job {JobId} ({JobName}) reached its concurrency limit; it tries again at {DueAt}.")]
+    public static partial void JobThrottled(ILogger logger, string jobId, string jobName, DateTimeOffset dueAt);
+
+    [LoggerMessage(27, LogLevel.Warning, "Job {JobId} lost its concurrency slot, which expired and was taken by another job; it is stopped.")]
+    public static partial void ConcurrencySlotLost(ILogger logger, string jobId);
 }

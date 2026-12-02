@@ -71,6 +71,22 @@ services.AddKairo(kairo => kairo
 - A schedule can exclude several calendars. For other rules, implement `IJobCalendar.IsExcluded`.
 - Calendars live in code, like jobs, so every server must register the same ones.
 
+## Concurrency limits
+Limit how many jobs of a type run at the same time, on all servers together:
+
+```csharp
+// A mutex: one nightly import at a time, however many are enqueued.
+kairo.AddJob<ImportJob>(configure: options => options.LimitConcurrency(1));
+
+// At most 2 syncs per customer at once; different customers run in parallel.
+kairo.AddJob<SyncJob, SyncRequest>(configure: options =>
+    options.LimitConcurrency<SyncRequest>(request => request.CustomerId, maxConcurrent: 2));
+```
+
+- A limit of N is N slots, and a running job holds one. The slots are storage locks, so the limit holds across servers, and the slot of a crashed worker frees itself when its lease would have expired.
+- A job that finds every slot taken goes back to `Scheduled` and tries again after `ConcurrencyRetryDelay` (5 seconds by default). The wait does not use an attempt.
+- The key comes from the payload in code, like the job itself, so every server must register the job the same way.
+
 ## Continuations
 A continuation waits in the `Awaiting` state until its parent job finishes, then runs or is cancelled:
 
@@ -284,7 +300,7 @@ builder.Services.AddOpenTelemetry()
 | Metric | Type | Meaning |
 |---|---|---|
 | `kairo.job.created` | counter | Jobs created through `IJobClient` |
-| `kairo.job.processed` | counter | Finished runs, with `kairo.job.outcome`: `succeeded`, `retried`, `dead_lettered`, `released` (given back on shutdown) or `lease_lost` |
+| `kairo.job.processed` | counter | Finished runs, with `kairo.job.outcome`: `succeeded`, `retried`, `dead_lettered`, `released` (given back on shutdown), `lease_lost` or `throttled` (no free concurrency slot) |
 | `kairo.job.duration` | histogram (s) | How long runs took, with `kairo.job.outcome` |
 | `kairo.job.wait_time` | histogram (s) | Time from a job's due time to the start of its run: high values mean too few workers |
 | `kairo.job.active` | up-down counter | Runs in progress |

@@ -413,3 +413,8 @@ Kairo.JobCalendar.ExcludeTimeRange(System.TimeOnly start, System.TimeOnly end) -
 Kairo.JobCalendar.IsExcluded(System.DateTimeOffset localTime) -> bool
 Kairo.KairoBuilder.AddCalendar(string! name, Kairo.IJobCalendar! calendar) -> Kairo.KairoBuilder!
 Kairo.RecurringSchedule.ExcludeCalendar(string! calendarName) -> Kairo.RecurringSchedule!
+Kairo.JobOptions.ConcurrencyRetryDelay.get -> System.TimeSpan
+Kairo.JobOptions.ConcurrencyRetryDelay.set -> void
+Kairo.JobOptions.LimitConcurrency(int maxConcurrent) -> Kairo.JobOptions!
+Kairo.JobOptions.LimitConcurrency<TPayload>(System.Func<TPayload, string!>! keySelector, int maxConcurrent = 1) -> Kairo.JobOptions!
+static Kairo.Storage.KairoLocks.ConcurrencySlot(string! jobName, string! key, int slot) -> string!

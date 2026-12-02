@@ -19,6 +19,7 @@ The first release, 0.1.0.
 - **Testing:** `KairoTestHost` runs jobs on a fake clock.
 - **Packages:** XML docs, SourceLink, symbol packages and tracked public APIs.
 - **Calendars:** `JobCalendar` (dates, annual dates, weekdays, daily time ranges) and `IJobCalendar`; recurring jobs skip excluded times with `ExcludeCalendar`, seen in the schedule's time zone.
+- **Concurrency limits:** `LimitConcurrency(n)` for a job type, or `LimitConcurrency<TPayload>(key, n)` per key, across all servers; a job without a free slot waits without using an attempt.
 - **Benchmarks:** storage operations and end-to-end throughput for every storage.
 
 ### Changed

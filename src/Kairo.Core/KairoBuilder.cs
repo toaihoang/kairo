@@ -44,7 +44,7 @@ public sealed class KairoBuilder
         Action<JobOptions>? configure = null)
         where TJob : class, IJob
     {
-        AddJobCore<TJob>(name, configure, InvokeJob<TJob>);
+        AddJobCore<TJob>(name, configure, InvokeJob<TJob>, payloadType: null);
         return this;
     }
 
@@ -55,7 +55,7 @@ public sealed class KairoBuilder
         Action<JobOptions>? configure = null)
         where TJob : class, IJob<TPayload>
     {
-        AddJobCore<TJob>(name, configure, InvokeJobWithPayload<TJob, TPayload>);
+        AddJobCore<TJob>(name, configure, InvokeJobWithPayload<TJob, TPayload>, typeof(TPayload));
         return this;
     }
 
@@ -70,7 +70,7 @@ public sealed class KairoBuilder
         where TJob : class, IJob
     {
         ArgumentNullException.ThrowIfNull(factory);
-        RegisterJob<TJob>(name, configure, InvokeJob<TJob>);
+        RegisterJob<TJob>(name, configure, InvokeJob<TJob>, payloadType: null);
         Services.TryAddScoped(factory);
         return this;
     }
@@ -86,7 +86,7 @@ public sealed class KairoBuilder
         where TJob : class, IJob<TPayload>
     {
         ArgumentNullException.ThrowIfNull(factory);
-        RegisterJob<TJob>(name, configure, InvokeJobWithPayload<TJob, TPayload>);
+        RegisterJob<TJob>(name, configure, InvokeJobWithPayload<TJob, TPayload>, typeof(TPayload));
         Services.TryAddScoped(factory);
         return this;
     }
@@ -219,15 +219,16 @@ public sealed class KairoBuilder
     private void AddJobCore<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TJob>(
         string? name,
         Action<JobOptions>? configure,
-        JobInvoker invoker)
+        JobInvoker invoker,
+        Type? payloadType)
         where TJob : class
     {
-        RegisterJob<TJob>(name, configure, invoker);
+        RegisterJob<TJob>(name, configure, invoker, payloadType);
         Services.TryAddScoped<TJob>();
     }
 
     /// <summary>Adds the job to the registry. The caller registers how the job is created.</summary>
-    private void RegisterJob<TJob>(string? name, Action<JobOptions>? configure, JobInvoker invoker)
+    private void RegisterJob<TJob>(string? name, Action<JobOptions>? configure, JobInvoker invoker, Type? payloadType)
         where TJob : class
     {
         string jobName = name ?? typeof(TJob).Name;
@@ -250,12 +251,12 @@ public sealed class KairoBuilder
             configure(options);
         }
 
-        ValidateJobOptions(jobName, options);
+        ValidateJobOptions(jobName, options, payloadType);
 
         _jobs.Add(jobName, new JobDescriptor(jobName, typeof(TJob), options, invoker));
     }
 
-    private static void ValidateJobOptions(string jobName, JobOptions options)
+    private static void ValidateJobOptions(string jobName, JobOptions options, Type? payloadType)
     {
         if (options.MaxAttempts.HasValue && options.MaxAttempts.Value < 1)
         {
@@ -265,6 +266,36 @@ public sealed class KairoBuilder
         if (options.Timeout.HasValue && options.Timeout.Value <= TimeSpan.Zero)
         {
             throw new ArgumentException($"Job '{jobName}': Timeout must be greater than zero.", nameof(options));
+        }
+
+        if (options.ConcurrencyRetryDelay <= TimeSpan.Zero)
+        {
+            throw new ArgumentException($"Job '{jobName}': ConcurrencyRetryDelay must be greater than zero.", nameof(options));
+        }
+
+        ValidateConcurrencyKeyType(jobName, options.ConcurrencyLimit, payloadType);
+    }
+
+    /// <summary>A per-key limit reads the payload, so it must name the job's own payload type.</summary>
+    private static void ValidateConcurrencyKeyType(string jobName, ConcurrencyLimit? limit, Type? payloadType)
+    {
+        if (limit is null || limit.PayloadType is null)
+        {
+            return;
+        }
+
+        if (payloadType is null)
+        {
+            throw new ArgumentException(
+                $"Job '{jobName}' has no payload, so its concurrency limit cannot have a key. Use LimitConcurrency(maxConcurrent).",
+                nameof(limit));
+        }
+
+        if (limit.PayloadType != payloadType)
+        {
+            throw new ArgumentException(
+                $"Job '{jobName}' has payload type '{payloadType.Name}', but its concurrency key reads '{limit.PayloadType.Name}'.",
+                nameof(limit));
         }
     }
 
