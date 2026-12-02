@@ -23,6 +23,15 @@ Servers that share one storage coordinate through it; there is nothing else to s
 - **Leadership is an optimization, not the safety net.** Each recurring tick is a compare-and-set in the storage, so even two servers that briefly both lead never create an occurrence twice.
 - **Keep the clocks in sync (NTP):** leases, heartbeats and leadership compare times written by different servers.
 
+## Tested by killing servers
+The repository's [chaos test](https://github.com/toaihoang/kairo/tree/main/chaos) runs 3 servers on one storage. Every 2 to 5 seconds it kills one of them with a hard process kill, and every third kill hits the leader. Meanwhile it enqueues 2000 jobs and runs a recurring job every second. Afterwards it checks that:
+
+- every job finished and is Succeeded, none dead-lettered;
+- every recurring occurrence ran, and each one was created as exactly one job, even across leader changes;
+- no server stopped by itself.
+
+PostgreSQL, SQL Server and Redis all pass. In each run, 14 to 29 jobs were interrupted by a kill and finished on another server.
+
 ## Shutdown
 On shutdown a server stops taking jobs, waits up to `ShutdownTimeout` (20 seconds) for its running jobs, then cancels the rest and gives them back to their queue without counting the attempt.
 

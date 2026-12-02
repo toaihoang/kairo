@@ -1,0 +1,44 @@
+name: Chaos
+
+# Kills Kairo servers at random while they share PostgreSQL, SQL Server and Redis, then checks that no job was
+# lost and every recurring occurrence ran once (see chaos/README.md). It takes several minutes, so it runs
+# weekly and on demand instead of on every push.
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds of chaos per storage"
+        default: "60"
+      jobs:
+        description: "Jobs per storage"
+        default: "2000"
+
+permissions:
+  contents: read
+
+jobs:
+  chaos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Build
+        run: dotnet build chaos/Kairo.Chaos --configuration Release
+
+      # The inputs go through the environment, not into the script text; the program rejects anything but numbers.
+      - name: Chaos test
+        working-directory: chaos/Kairo.Chaos
+        env:
+          CHAOS_SECONDS: ${{ inputs.seconds || '60' }}
+          CHAOS_JOBS: ${{ inputs.jobs || '2000' }}
+        run: dotnet run --configuration Release --no-build -- --seconds "$CHAOS_SECONDS" --jobs "$CHAOS_JOBS"

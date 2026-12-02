@@ -4,6 +4,9 @@ All notable changes to Kairo. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+- **Chaos test:** `chaos/Kairo.Chaos` kills servers at random while they share PostgreSQL, SQL Server or Redis, and checks that no job is lost and every recurring occurrence runs, created once. A weekly GitHub Actions workflow runs it.
+
 ## [0.1.0] - 2026-12-02
 
 The first release.

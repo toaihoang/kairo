@@ -3,6 +3,9 @@
     <Project Path="benchmarks/Kairo.Benchmarks.Comparison/Kairo.Benchmarks.Comparison.csproj" />
     <Project Path="benchmarks/Kairo.Benchmarks/Kairo.Benchmarks.csproj" />
   </Folder>
+  <Folder Name="/chaos/">
+    <Project Path="chaos/Kairo.Chaos/Kairo.Chaos.csproj" />
+  </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/Kairo.Samples.MinimalApi/Kairo.Samples.MinimalApi.csproj" />
   </Folder>

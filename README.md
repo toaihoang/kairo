@@ -307,6 +307,7 @@ Servers that share one storage coordinate through it; there is nothing else to s
 - **During a rolling deploy,** an old leader schedules only the recurring jobs it knows. A new recurring job starts when a server of the new version leads.
 - **Leadership is an optimization, not the safety net.** Each recurring tick is a compare-and-set in storage, so even two servers that briefly both think they lead never create an occurrence twice.
 - **Keep the server clocks in sync (NTP).** Leases, heartbeats and leadership compare times written by different servers.
+- **Tested by killing servers.** The [chaos test](chaos/README.md) runs 3 servers on PostgreSQL, SQL Server and Redis and kills one every few seconds, often the leader. It checks that no job is lost and that every recurring occurrence runs, created once.
 
 ## Retention
 Finished jobs are deleted with their history once they are older than their retention, so the storage does not grow forever:
@@ -421,6 +422,8 @@ int runs = await host.AdvanceAsync(TimeSpan.FromMinutes(5));   // the job runs h
 |---|---|
 | `src/` | Library packages (`Kairo.*`), all trim/AOT compatible |
 | `tests/` | Unit and conformance tests |
+| `benchmarks/` | Storage and throughput benchmarks, and the comparison with Hangfire and Quartz.NET ([results](benchmarks/README.md)) |
+| `chaos/` | The chaos test: servers killed at random on a shared storage ([results](chaos/README.md)) |
 | `samples/` | Sample apps; the Minimal API sample is published with Native AOT in CI and smoke-tested with in-memory, PostgreSQL, Redis and JSON file storage (set `ConnectionStrings__Kairo` for PostgreSQL, `KairoRedis` for Redis, or `KairoJsonFile` for a JSON file) |
 
 ## Build
