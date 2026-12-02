@@ -181,9 +181,10 @@ internal sealed class RecurringJobScheduler
         bool isPaused = false;
         string? lastJobId = null;
 
+        RecurringTimeline timeline = new RecurringTimeline(GetSchedule(cron, schedule.TimeZoneId), definition.Calendars);
         if (existing is null)
         {
-            nextRunAt = GetSchedule(cron, schedule.TimeZoneId).GetNextOccurrence(now);
+            nextRunAt = timeline.GetNextOccurrence(now);
         }
         else
         {
@@ -193,10 +194,11 @@ internal sealed class RecurringJobScheduler
             bool scheduleChanged = existing.Cron != cron || existing.TimeZoneId != schedule.TimeZoneId;
             if (scheduleChanged)
             {
-                nextRunAt = GetSchedule(cron, schedule.TimeZoneId).GetNextOccurrence(now);
+                nextRunAt = timeline.GetNextOccurrence(now);
             }
             else
             {
+                // When the calendars changed and exclude this time, FireAsync skips it.
                 nextRunAt = existing.NextRunAt;
             }
         }
@@ -237,7 +239,8 @@ internal sealed class RecurringJobScheduler
             return null;
         }
 
-        DueOccurrences due = CollectDueOccurrences(schedule, firstDueOccurrence, now);
+        RecurringTimeline timeline = new RecurringTimeline(schedule, definition.Calendars);
+        DueOccurrences due = CollectDueOccurrences(timeline, firstDueOccurrence, now);
         List<DateTimeOffset> occurrencesToRun = SelectOccurrences(record, due.Occurrences, now);
 
         bool mustSkipForOverlap = await MustSkipForOverlapAsync(record, occurrencesToRun, cancellationToken).ConfigureAwait(false);
@@ -262,23 +265,31 @@ internal sealed class RecurringJobScheduler
         return due.NextRunAt;
     }
 
-    /// <summary>Returns the occurrences from <paramref name="first"/> up to now, and the first one after now.</summary>
-    private static DueOccurrences CollectDueOccurrences(CronSchedule schedule, DateTimeOffset first, DateTimeOffset now)
+    /// <summary>
+    /// Returns the included occurrences from <paramref name="first"/> up to now, and the first included one after now.
+    /// </summary>
+    private static DueOccurrences CollectDueOccurrences(RecurringTimeline timeline, DateTimeOffset first, DateTimeOffset now)
     {
         DueOccurrences result = new DueOccurrences();
+
+        // The stored NextRunAt was included when it was computed, but the calendars may have changed since.
         DateTimeOffset? occurrence = first;
+        if (timeline.IsExcluded(first))
+        {
+            occurrence = timeline.GetNextOccurrence(first);
+        }
 
         while (occurrence.HasValue && occurrence.Value <= now)
         {
             if (result.Occurrences.Count == MaxOccurrencesPerTick)
             {
                 // Far behind: stop collecting and continue from now.
-                result.NextRunAt = schedule.GetNextOccurrence(now);
+                result.NextRunAt = timeline.GetNextOccurrence(now);
                 return result;
             }
 
             result.Occurrences.Add(occurrence.Value);
-            occurrence = schedule.GetNextOccurrence(occurrence.Value);
+            occurrence = timeline.GetNextOccurrence(occurrence.Value);
         }
 
         result.NextRunAt = occurrence;
@@ -287,8 +298,15 @@ internal sealed class RecurringJobScheduler
 
     private List<DateTimeOffset> SelectOccurrences(RecurringJobRecord record, List<DateTimeOffset> due, DateTimeOffset now)
     {
-        DateTimeOffset latest = due[due.Count - 1];
         List<DateTimeOffset> selected = new List<DateTimeOffset>();
+
+        // Every due occurrence was excluded by a calendar.
+        if (due.Count == 0)
+        {
+            return selected;
+        }
+
+        DateTimeOffset latest = due[due.Count - 1];
 
         switch (record.Misfire)
         {
@@ -443,7 +461,7 @@ internal sealed class RecurringJobScheduler
 
     private sealed class DueOccurrences
     {
-        /// <summary>The occurrences at or before now, oldest first. Never empty.</summary>
+        /// <summary>The included occurrences at or before now, oldest first. Empty when calendars excluded them all.</summary>
         public List<DateTimeOffset> Occurrences { get; } = new List<DateTimeOffset>();
 
         /// <summary>The first occurrence after now, or null when the schedule never fires again.</summary>

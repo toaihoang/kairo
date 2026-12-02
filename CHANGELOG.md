@@ -18,6 +18,7 @@ The first release, 0.1.0.
 - **Dashboard:** `MapKairoDashboard()`, with job counts, the job list, job history, servers, recurring jobs and actions. Local requests only by default, no scripts, cross-site requests refused.
 - **Testing:** `KairoTestHost` runs jobs on a fake clock.
 - **Packages:** XML docs, SourceLink, symbol packages and tracked public APIs.
+- **Calendars:** `JobCalendar` (dates, annual dates, weekdays, daily time ranges) and `IJobCalendar`; recurring jobs skip excluded times with `ExcludeCalendar`, seen in the schedule's time zone.
 - **Benchmarks:** storage operations and end-to-end throughput for every storage.
 
 ### Changed

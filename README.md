@@ -48,6 +48,29 @@ await jobs.EnqueueAsync<SendEmailJob, Email>(new Email("a@b.c"));
 await jobs.ScheduleAsync<SendEmailJob, Email>(new Email("a@b.c"), TimeSpan.FromMinutes(5));
 ```
 
+## Calendars
+A calendar removes times from recurring schedules, such as public holidays, weekends or a maintenance window:
+
+```csharp
+JobCalendar holidays = new JobCalendar()
+    .ExcludeAnnualDate(1, 1)                                   // every 1 January
+    .ExcludeDates(new[] { new DateOnly(2026, 2, 16), new DateOnly(2026, 2, 17) })
+    .ExcludeDaysOfWeek(DayOfWeek.Saturday, DayOfWeek.Sunday)
+    .ExcludeTimeRange(new TimeOnly(1, 0), new TimeOnly(3, 0)); // 01:00–03:00, every day
+
+services.AddKairo(kairo => kairo
+    .AddCalendar("vn-holidays", holidays)
+    .AddRecurringJob<PayrollJob>("payroll", schedule => schedule
+        .DailyAt(8)
+        .InTimeZone("Asia/Ho_Chi_Minh")
+        .ExcludeCalendar("vn-holidays")));
+```
+
+- The calendar sees each occurrence in the schedule's time zone: "1 January" is 1 January in Ho Chi Minh City above, not in UTC.
+- An excluded occurrence is skipped, not moved: the job runs at the next occurrence the calendars allow.
+- A schedule can exclude several calendars. For other rules, implement `IJobCalendar.IsExcluded`.
+- Calendars live in code, like jobs, so every server must register the same ones.
+
 ## Continuations
 A continuation waits in the `Awaiting` state until its parent job finishes, then runs or is cancelled:
 

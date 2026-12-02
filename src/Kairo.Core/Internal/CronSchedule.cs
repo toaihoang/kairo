@@ -35,6 +35,9 @@ internal sealed class CronSchedule
         Parse(expression, timeZoneId);
     }
 
+    /// <summary>The time zone the expression is evaluated in.</summary>
+    public TimeZoneInfo TimeZone => _timeZone;
+
     /// <summary>Returns the first occurrence strictly after <paramref name="from"/>, or null if there is none.</summary>
     public DateTimeOffset? GetNextOccurrence(DateTimeOffset from)
     {

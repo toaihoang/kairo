@@ -31,12 +31,14 @@ internal sealed class RecurringJobDefinition
         string name,
         JobDescriptor job,
         RecurringSchedule schedule,
-        Func<KairoSerializer, string?> payloadFactory)
+        Func<KairoSerializer, string?> payloadFactory,
+        IReadOnlyList<IJobCalendar> calendars)
     {
         Name = name;
         Job = job;
         Schedule = schedule;
         PayloadFactory = payloadFactory;
+        Calendars = calendars;
     }
 
     public string Name { get; }
@@ -47,4 +49,7 @@ internal sealed class RecurringJobDefinition
 
     /// <summary>Serializes the payload once the serializer, with all registered resolvers, exists.</summary>
     public Func<KairoSerializer, string?> PayloadFactory { get; }
+
+    /// <summary>The calendars whose excluded times this recurring job skips.</summary>
+    public IReadOnlyList<IJobCalendar> Calendars { get; }
 }

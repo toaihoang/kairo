@@ -401,3 +401,15 @@ static Kairo.Storage.ServerRecord.operator ==(Kairo.Storage.ServerRecord? left, 
 static Microsoft.Extensions.DependencyInjection.KairoServiceCollectionExtensions.AddKairo(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Kairo.KairoBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.KairoServiceCollectionExtensions.AddKairo(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Kairo.KairoBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static readonly Kairo.Storage.DeadServerCleanup.None -> Kairo.Storage.DeadServerCleanup!
+Kairo.IJobCalendar
+Kairo.IJobCalendar.IsExcluded(System.DateTimeOffset localTime) -> bool
+Kairo.JobCalendar
+Kairo.JobCalendar.JobCalendar() -> void
+Kairo.JobCalendar.ExcludeDate(System.DateOnly date) -> Kairo.JobCalendar!
+Kairo.JobCalendar.ExcludeDates(System.Collections.Generic.IEnumerable<System.DateOnly>! dates) -> Kairo.JobCalendar!
+Kairo.JobCalendar.ExcludeAnnualDate(int month, int day) -> Kairo.JobCalendar!
+Kairo.JobCalendar.ExcludeDaysOfWeek(params System.DayOfWeek[]! days) -> Kairo.JobCalendar!
+Kairo.JobCalendar.ExcludeTimeRange(System.TimeOnly start, System.TimeOnly end) -> Kairo.JobCalendar!
+Kairo.JobCalendar.IsExcluded(System.DateTimeOffset localTime) -> bool
+Kairo.KairoBuilder.AddCalendar(string! name, Kairo.IJobCalendar! calendar) -> Kairo.KairoBuilder!
+Kairo.RecurringSchedule.ExcludeCalendar(string! calendarName) -> Kairo.RecurringSchedule!

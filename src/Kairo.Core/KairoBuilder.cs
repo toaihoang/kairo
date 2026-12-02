@@ -13,7 +13,8 @@ namespace Kairo;
 public sealed class KairoBuilder
 {
     private readonly Dictionary<string, JobDescriptor> _jobs = new Dictionary<string, JobDescriptor>(StringComparer.Ordinal);
-    private readonly Dictionary<string, RecurringJobDefinition> _recurringJobs = new Dictionary<string, RecurringJobDefinition>(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingRecurringJob> _recurringJobs = new Dictionary<string, PendingRecurringJob>(StringComparer.Ordinal);
+    private readonly Dictionary<string, IJobCalendar> _calendars = new Dictionary<string, IJobCalendar>(StringComparer.Ordinal);
     private readonly List<IJsonTypeInfoResolver> _jsonResolvers = new List<IJsonTypeInfoResolver>();
 
     internal KairoBuilder(IServiceCollection services)
@@ -137,6 +138,24 @@ public sealed class KairoBuilder
     }
 
     /// <summary>
+    /// Registers a calendar under <paramref name="name"/>, so recurring jobs can skip the times it excludes
+    /// with <see cref="RecurringSchedule.ExcludeCalendar"/>. It may be registered before or after those jobs.
+    /// </summary>
+    public KairoBuilder AddCalendar(string name, IJobCalendar calendar)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(calendar);
+
+        if (_calendars.ContainsKey(name))
+        {
+            throw new InvalidOperationException($"A calendar named '{name}' is already registered.");
+        }
+
+        _calendars.Add(name, calendar);
+        return this;
+    }
+
+    /// <summary>
     /// Adds source-generated JSON metadata for payload types, for example <c>MyJsonContext.Default</c>.
     /// Required under Native AOT, where reflection-based serialization is disabled.
     /// </summary>
@@ -158,7 +177,15 @@ public sealed class KairoBuilder
 
     internal JobRegistry BuildRegistry()
     {
-        return new JobRegistry(_jobs.Values, _recurringJobs.Values);
+        // Calendars are looked up here, not in AddRecurringJob, so they can be registered in any order.
+        List<RecurringJobDefinition> recurringJobs = new List<RecurringJobDefinition>();
+        foreach (PendingRecurringJob pending in _recurringJobs.Values)
+        {
+            IReadOnlyList<IJobCalendar> calendars = FindCalendars(pending.Name, pending.Schedule);
+            recurringJobs.Add(new RecurringJobDefinition(pending.Name, pending.Job, pending.Schedule, pending.PayloadFactory, calendars));
+        }
+
+        return new JobRegistry(_jobs.Values, recurringJobs);
     }
 
     internal KairoSerializer BuildSerializer()
@@ -265,7 +292,24 @@ public sealed class KairoBuilder
         // Fails at startup, not at the first tick, when the cron expression or time zone is wrong.
         CronSchedule.Validate(schedule.CronExpression, schedule.TimeZoneId);
 
-        _recurringJobs.Add(name, new RecurringJobDefinition(name, job, schedule, payloadFactory));
+        _recurringJobs.Add(name, new PendingRecurringJob(name, job, schedule, payloadFactory));
+    }
+
+    private List<IJobCalendar> FindCalendars(string recurringJobName, RecurringSchedule schedule)
+    {
+        List<IJobCalendar> calendars = new List<IJobCalendar>();
+        foreach (string calendarName in schedule.ExcludedCalendarNames)
+        {
+            if (!_calendars.TryGetValue(calendarName, out IJobCalendar? calendar))
+            {
+                throw new InvalidOperationException(
+                    $"Recurring job '{recurringJobName}' excludes calendar '{calendarName}', which is not registered. Call AddCalendar(\"{calendarName}\", ...) inside AddKairo(...).");
+            }
+
+            calendars.Add(calendar);
+        }
+
+        return calendars;
     }
 
     private JobDescriptor? FindJob(Type jobType)
@@ -280,4 +324,11 @@ public sealed class KairoBuilder
 
         return null;
     }
+
+    /// <summary>A recurring job whose calendars are looked up when the registry is built.</summary>
+    private sealed record PendingRecurringJob(
+        string Name,
+        JobDescriptor Job,
+        RecurringSchedule Schedule,
+        Func<KairoSerializer, string?> PayloadFactory);
 }

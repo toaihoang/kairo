@@ -18,6 +18,8 @@ public sealed class RecurringSchedule
 
     internal bool PreventOverlapping { get; private set; }
 
+    internal List<string> ExcludedCalendarNames { get; } = new List<string>();
+
     /// <summary>
     /// A cron expression: 5 fields (minute hour day month weekday), or 6 fields with seconds first.
     /// Macros such as <c>@daily</c> are supported.
@@ -122,6 +124,18 @@ public sealed class RecurringSchedule
     public RecurringSchedule PreventOverlap()
     {
         PreventOverlapping = true;
+        return this;
+    }
+
+    /// <summary>
+    /// Skips the occurrences that the calendar registered as <paramref name="calendarName"/> excludes
+    /// (see <see cref="KairoBuilder.AddCalendar"/>). Can be called for several calendars. The calendar
+    /// sees each occurrence in this schedule's time zone.
+    /// </summary>
+    public RecurringSchedule ExcludeCalendar(string calendarName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(calendarName);
+        ExcludedCalendarNames.Add(calendarName);
         return this;
     }
 
