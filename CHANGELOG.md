@@ -4,7 +4,9 @@ All notable changes to Kairo. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
-The first release, 0.1.0.
+## [0.1.0] - 2026-12-02
+
+The first release.
 
 ### Added
 - **Jobs:** fire-and-forget, delayed and recurring jobs (cron or a fluent schedule, with time zones and misfire policies), retries with backoff, timeouts, idempotency keys and a dead-letter state.
@@ -27,3 +29,6 @@ The first release, 0.1.0.
 
 ### Changed
 - **SQL Server:** taking and finishing jobs no longer create tempdb objects (table variables, table-valued parameters for one queue), which were the bottleneck at a few hundred jobs per second. History is written with `OUTPUT ... INTO`, so migration 0002 drops the history table's foreign key.
+
+[Unreleased]: https://github.com/toaihoang/kairo/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/toaihoang/kairo/releases/tag/v0.1.0
