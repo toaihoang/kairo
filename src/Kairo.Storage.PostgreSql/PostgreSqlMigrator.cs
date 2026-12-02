@@ -58,15 +58,20 @@ internal static class PostgreSqlMigrator
     }
 
     /// <summary>
-    /// The migrations after <paramref name="fromVersion"/> as one script for a DBA, in one transaction.
-    /// Running it twice fails on the version insert and rolls back, so it changes nothing.
+    /// The migrations after <paramref name="fromVersion"/> as one script for a DBA, in one transaction unless
+    /// <paramref name="inTransaction"/> is false. Running it twice fails on the version insert and rolls back,
+    /// so it changes nothing.
     /// </summary>
-    public static string GenerateScript(string schema, int fromVersion)
+    public static string GenerateScript(string schema, int fromVersion, bool inTransaction)
     {
         List<Migration> migrations = LoadMigrations();
         StringBuilder script = new StringBuilder();
         script.Append(CultureInfo.InvariantCulture, $"-- Kairo PostgreSQL schema \"{schema}\", migrations after version {fromVersion}.").AppendLine();
-        script.AppendLine("begin;");
+        if (inTransaction)
+        {
+            script.AppendLine("begin;");
+        }
+
         script.AppendLine();
         script.Append(CreateSchemaSql(schema)).AppendLine(";");
         script.Append(CreateVersionsTableSql(schema)).AppendLine(";");
@@ -84,8 +89,12 @@ internal static class PostgreSqlMigrator
             script.Append(CultureInfo.InvariantCulture, $"insert into {schema}.schema_versions (version, applied_at) values ({migration.Version}, now());").AppendLine();
         }
 
-        script.AppendLine();
-        script.AppendLine("commit;");
+        if (inTransaction)
+        {
+            script.AppendLine();
+            script.AppendLine("commit;");
+        }
+
         return script.ToString();
     }
 

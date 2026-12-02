@@ -20,6 +20,8 @@ The first release, 0.1.0.
 - **Packages:** XML docs, SourceLink, symbol packages and tracked public APIs.
 - **Calendars:** `JobCalendar` (dates, annual dates, weekdays, daily time ranges) and `IJobCalendar`; recurring jobs skip excluded times with `ExcludeCalendar`, seen in the schedule's time zone.
 - **Concurrency limits:** `LimitConcurrency(n)` for a job type, or `LimitConcurrency<TPayload>(key, n)` per key, across all servers; a job without a free slot waits without using an attempt.
+- **EF Core:** `Kairo.EntityFrameworkCore.PostgreSql` and `.SqlServer` add `migrationBuilder.CreateKairoSchema()` and `Database.EnlistKairoTransaction()`.
+- **Migration scripts:** `GenerateMigrationScript(..., inTransaction: false)` for callers that already run a transaction, and `LatestSchemaVersion`.
 - **Benchmarks:** storage operations and end-to-end throughput for every storage.
 
 ### Changed

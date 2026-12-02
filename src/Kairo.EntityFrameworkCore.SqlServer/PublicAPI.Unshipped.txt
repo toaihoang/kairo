@@ -1,0 +1,5 @@
+#nullable enable
+Kairo.EntityFrameworkCore.SqlServer.KairoDatabaseFacadeExtensions
+Kairo.EntityFrameworkCore.SqlServer.KairoMigrationBuilderExtensions
+static Kairo.EntityFrameworkCore.SqlServer.KairoDatabaseFacadeExtensions.EnlistKairoTransaction(this Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade! database) -> System.IDisposable!
+static Kairo.EntityFrameworkCore.SqlServer.KairoMigrationBuilderExtensions.CreateKairoSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "kairo", int fromVersion = 0) -> Microsoft.EntityFrameworkCore.Migrations.Operations.Builders.OperationBuilder<Microsoft.EntityFrameworkCore.Migrations.Operations.SqlOperation!>!

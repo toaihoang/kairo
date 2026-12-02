@@ -44,13 +44,20 @@ public static class KairoPostgreSql
     /// </summary>
     /// <param name="schema">The schema that holds Kairo's tables.</param>
     /// <param name="fromVersion">The version already applied; 0 creates everything.</param>
-    public static string GenerateMigrationScript(string schema = PostgreSqlStorageOptions.DefaultSchema, int fromVersion = 0)
+    /// <param name="inTransaction">
+    /// Wraps the script in begin/commit. Pass false when the caller already runs it in a transaction,
+    /// as an EF Core migration does; a commit inside would end the caller's transaction early.
+    /// </param>
+    public static string GenerateMigrationScript(string schema = PostgreSqlStorageOptions.DefaultSchema, int fromVersion = 0, bool inTransaction = true)
     {
         PostgreSqlStorageOptions.ValidateSchema(schema);
         ArgumentOutOfRangeException.ThrowIfNegative(fromVersion);
 
-        return PostgreSqlMigrator.GenerateScript(schema, fromVersion);
+        return PostgreSqlMigrator.GenerateScript(schema, fromVersion, inTransaction);
     }
+
+    /// <summary>The newest schema version this package creates; pass it as <c>fromVersion</c> when the next version comes out.</summary>
+    public static int LatestSchemaVersion => PostgreSqlMigrator.LatestVersion;
 
     private sealed class Enlistment : IDisposable
     {

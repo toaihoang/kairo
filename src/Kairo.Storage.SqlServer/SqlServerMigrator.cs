@@ -78,16 +78,20 @@ internal static class SqlServerMigrator
 
     /// <summary>
     /// The migrations after <paramref name="fromVersion"/> as one script for a DBA: a single batch in one
-    /// transaction, with XACT_ABORT on, so any error rolls everything back. Running it twice fails on the
-    /// version insert and changes nothing.
+    /// transaction (unless <paramref name="inTransaction"/> is false), with XACT_ABORT on, so any error rolls
+    /// everything back. Running it twice fails on the version insert and changes nothing.
     /// </summary>
-    public static string GenerateScript(string schema, int fromVersion)
+    public static string GenerateScript(string schema, int fromVersion, bool inTransaction)
     {
         List<Migration> migrations = LoadMigrations();
         StringBuilder script = new StringBuilder();
         script.Append(CultureInfo.InvariantCulture, $"-- Kairo SQL Server schema [{schema}], migrations after version {fromVersion}. One batch: run it as a whole.").AppendLine();
-        script.AppendLine("set xact_abort on;");
-        script.AppendLine("begin transaction;");
+        if (inTransaction)
+        {
+            script.AppendLine("set xact_abort on;");
+            script.AppendLine("begin transaction;");
+        }
+
         script.AppendLine();
         script.Append(CreateSchemaSql(schema)).AppendLine(";");
         script.Append(CreateVersionsTableSql(schema)).AppendLine(";");
@@ -105,8 +109,12 @@ internal static class SqlServerMigrator
             script.Append(RecordVersionSql(schema, migration.Version)).AppendLine(";");
         }
 
-        script.AppendLine();
-        script.AppendLine("commit transaction;");
+        if (inTransaction)
+        {
+            script.AppendLine();
+            script.AppendLine("commit transaction;");
+        }
+
         return script.ToString();
     }
 

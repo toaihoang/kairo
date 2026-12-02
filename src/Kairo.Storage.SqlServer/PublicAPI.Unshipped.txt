@@ -38,4 +38,5 @@ Kairo.Storage.SqlServer.SqlServerStorageOptions.Schema.set -> void
 Kairo.Storage.SqlServer.SqlServerStorageOptions.SqlServerStorageOptions() -> void
 static Kairo.SqlServerKairoBuilderExtensions.UseSqlServerStorage(this Kairo.KairoBuilder! builder, string! connectionString, System.Action<Kairo.Storage.SqlServer.SqlServerStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
 static Kairo.Storage.SqlServer.KairoSqlServer.EnlistTransaction(Microsoft.Data.SqlClient.SqlTransaction! transaction) -> System.IDisposable!
-static Kairo.Storage.SqlServer.KairoSqlServer.GenerateMigrationScript(string! schema = "kairo", int fromVersion = 0) -> string!
+static Kairo.Storage.SqlServer.KairoSqlServer.GenerateMigrationScript(string! schema = "kairo", int fromVersion = 0, bool inTransaction = true) -> string!
+static Kairo.Storage.SqlServer.KairoSqlServer.LatestSchemaVersion.get -> int

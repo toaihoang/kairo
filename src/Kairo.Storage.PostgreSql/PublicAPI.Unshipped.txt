@@ -43,4 +43,5 @@ Kairo.Storage.PostgreSql.PostgreSqlStorageOptions.UseNotifications.set -> void
 static Kairo.PostgreSqlKairoBuilderExtensions.UsePostgreSqlStorage(this Kairo.KairoBuilder! builder, Npgsql.NpgsqlDataSource! dataSource, System.Action<Kairo.Storage.PostgreSql.PostgreSqlStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
 static Kairo.PostgreSqlKairoBuilderExtensions.UsePostgreSqlStorage(this Kairo.KairoBuilder! builder, string! connectionString, System.Action<Kairo.Storage.PostgreSql.PostgreSqlStorageOptions!>? configure = null) -> Kairo.KairoBuilder!
 static Kairo.Storage.PostgreSql.KairoPostgreSql.EnlistTransaction(Npgsql.NpgsqlTransaction! transaction) -> System.IDisposable!
-static Kairo.Storage.PostgreSql.KairoPostgreSql.GenerateMigrationScript(string! schema = "kairo", int fromVersion = 0) -> string!
+static Kairo.Storage.PostgreSql.KairoPostgreSql.GenerateMigrationScript(string! schema = "kairo", int fromVersion = 0, bool inTransaction = true) -> string!
+static Kairo.Storage.PostgreSql.KairoPostgreSql.LatestSchemaVersion.get -> int

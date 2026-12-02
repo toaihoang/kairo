@@ -15,6 +15,8 @@ Kairo is a background job scheduler for .NET 10. Its name comes from the Greek *
 | `Kairo.Storage.SqlServer` | SQL Server and Azure SQL storage |
 | `Kairo.Storage.JsonFile` | Durable storage in a JSON file, for one process without a database |
 | `Kairo.Storage.Redis` | Redis storage, also on Redis Cluster |
+| `Kairo.EntityFrameworkCore.PostgreSql` | EF Core integration for PostgreSQL: Kairo's tables in your EF migrations, jobs in the DbContext's transaction |
+| `Kairo.EntityFrameworkCore.SqlServer` | The same for SQL Server |
 | `Kairo.Dashboard` | The web dashboard, for ASP.NET Core apps |
 | `Kairo.Testing` | `KairoTestHost`: runs jobs one by one on a fake clock in unit tests |
 | `Kairo.Storage.Testing` | The conformance tests for storage providers |
@@ -211,6 +213,41 @@ services.AddKairo(kairo => kairo
 - **No notifications.** SQL Server has nothing like PostgreSQL's `LISTEN/NOTIFY`, so other servers find new jobs on their next poll (`PollInterval`, 1 second); jobs created in a process still wake its own workers at once.
 - **Transactional enqueue** works as with PostgreSQL, with `KairoSqlServer.EnlistTransaction(sqlTransaction)`.
 - **Native AOT:** Kairo's own code is AOT-safe, but `Microsoft.Data.SqlClient` 8 still reports trim warnings (Azure authentication discovery and `System.Configuration`), so an AOT publish with warnings as errors fails. A Native AOT binary with SQL authentication does work. `Microsoft.Data.SqlClient` also needs ICU, so the app must not set `InvariantGlobalization`.
+
+## EF Core integration
+For apps that already use EF Core with PostgreSQL or SQL Server, `Kairo.EntityFrameworkCore.PostgreSql` and `Kairo.EntityFrameworkCore.SqlServer` add two things.
+
+**Kairo's tables in your EF migrations**, so one `dotnet ef database update` sets up both:
+
+```csharp
+using Kairo.EntityFrameworkCore.PostgreSql;   // or .SqlServer
+
+public partial class AddKairo : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.CreateKairoSchema();
+    }
+}
+
+// The EF migrations own the schema now:
+kairo.UsePostgreSqlStorage(connectionString, options => options.AutoMigrate = false);
+```
+
+When a new Kairo version adds a schema version, add a migration with `CreateKairoSchema(fromVersion: N)`, where N is the version you had (`KairoPostgreSql.LatestSchemaVersion` before upgrading). With `AutoMigrate` off, the storage checks the version on first use and fails with a clear error if a migration is missing.
+
+**Jobs in the DbContext's transaction:**
+
+```csharp
+await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync();
+db.Orders.Add(order);
+await db.SaveChangesAsync();
+using (db.Database.EnlistKairoTransaction())
+{
+    await jobs.EnqueueAsync<SendOrderEmailJob, int>(order.Id);
+}
+await transaction.CommitAsync();   // the order and the job are saved together, or not at all
+```
 
 ## Redis storage
 ```csharp
