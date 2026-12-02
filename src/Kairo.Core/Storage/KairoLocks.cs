@@ -28,13 +28,31 @@ public static class KairoLocks
         ArgumentNullException.ThrowIfNull(key);
         ArgumentOutOfRangeException.ThrowIfNegative(slot);
 
-        string storedKey = key;
-        if (key.Length > MaxPlainKeyLength)
+        return "concurrency:" + jobName + ":" + StoredKey(key) + ":" + slot.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// One of the permits of a rate limit (see <see cref="JobOptions.LimitRate(int, TimeSpan, int)"/>): a starting run
+    /// takes a permit until it expires, so a burst of N has the permits 0 to N - 1. <paramref name="key"/> is empty for
+    /// a limit on the whole job type.
+    /// </summary>
+    public static string RatePermit(string jobName, string key, int permit)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(jobName);
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentOutOfRangeException.ThrowIfNegative(permit);
+
+        return "rate:" + jobName + ":" + StoredKey(key) + ":" + permit.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string StoredKey(string key)
+    {
+        if (key.Length <= MaxPlainKeyLength)
         {
-            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(key));
-            storedKey = Convert.ToHexString(hash);
+            return key;
         }
 
-        return "concurrency:" + jobName + ":" + storedKey + ":" + slot.ToString(CultureInfo.InvariantCulture);
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(key));
+        return Convert.ToHexString(hash);
     }
 }

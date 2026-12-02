@@ -5,6 +5,7 @@ All notable changes to Kairo. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- **Rate limits:** `LimitRate(count, per, burst)` for a job type, or `LimitRate<TPayload>(key, count, per, burst)` per key, across all servers. Starts are spread evenly, with optional bursts; a job without a permit waits without using an attempt. Built on storage locks, so no storage change.
 - **Batches:** `StartBatchAsync` stores a group of jobs at once, and `ContinueBatchWithAsync` runs a job after the whole batch has finished (when every job succeeded, when one failed, or always). Every storage counts finished jobs atomically; the dashboard shows batches with their progress. New `CompletedBatchRetention` (7 days).
 - **Chaos test:** `chaos/Kairo.Chaos` kills servers at random while they share PostgreSQL, SQL Server or Redis, and checks that no job is lost and every recurring occurrence runs, created once. A weekly GitHub Actions workflow runs it. It also starts batches and checks that each completes once, with its continuation.
 

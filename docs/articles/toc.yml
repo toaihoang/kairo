@@ -4,7 +4,7 @@
   href: jobs.md
 - name: Recurring jobs and calendars
   href: recurring-jobs.md
-- name: Concurrency limits
+- name: Concurrency and rate limits
   href: concurrency-limits.md
 - name: Storage
   href: storage.md

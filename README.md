@@ -91,6 +91,24 @@ kairo.AddJob<SyncJob, SyncRequest>(configure: options =>
 - A job that finds every slot taken goes back to `Scheduled` and tries again after `ConcurrencyRetryDelay` (5 seconds by default). The wait does not use an attempt.
 - The key comes from the payload in code, like the job itself, so every server must register the job the same way.
 
+## Rate limits
+Limit how many jobs of a type start per period, on all servers together:
+
+```csharp
+// At most 100 calls a minute to the payment API: one start every 0.6 seconds.
+kairo.AddJob<ChargeJob, Charge>(configure: options => options.LimitRate(100, TimeSpan.FromMinutes(1)));
+
+// 10 a minute per customer, with up to 5 at once; different customers do not wait for each other.
+kairo.AddJob<SyncJob, SyncRequest>(configure: options =>
+    options.LimitRate<SyncRequest>(request => request.CustomerId, 10, TimeSpan.FromMinutes(1), burst: 5));
+```
+
+- **Spread out.** The starts are spaced evenly: `LimitRate(100, TimeSpan.FromMinutes(1))` starts one job every 0.6 seconds, not 100 at the top of the minute. `burst` lets up to that many start at once, then waits longer, so the average stays the same.
+- **Permits are storage locks** that expire on their own, as for concurrency limits: no storage change, and the limit holds across servers.
+- **Waiting.** A job without a permit goes back to `Scheduled` and comes back when a permit has expired, plus a little at random. The wait does not use an attempt.
+- **With a concurrency limit,** a job takes its slot first and its permit second, so a permit is only used by a run that starts.
+- A rate limit counts starts, retries included. A large backlog of a rate-limited job keeps coming back to check; give such jobs a queue of their own.
+
 ## Continuations
 A continuation waits in the `Awaiting` state until its parent job finishes, then runs or is cancelled:
 

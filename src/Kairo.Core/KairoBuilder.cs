@@ -273,13 +273,26 @@ public sealed class KairoBuilder
             throw new ArgumentException($"Job '{jobName}': ConcurrencyRetryDelay must be greater than zero.", nameof(options));
         }
 
-        ValidateConcurrencyKeyType(jobName, options.ConcurrencyLimit, payloadType);
+        Type? concurrencyKeyType = null;
+        if (options.ConcurrencyLimit is not null)
+        {
+            concurrencyKeyType = options.ConcurrencyLimit.PayloadType;
+        }
+
+        Type? rateKeyType = null;
+        if (options.RateLimit is not null)
+        {
+            rateKeyType = options.RateLimit.PayloadType;
+        }
+
+        ValidateKeyType(jobName, "concurrency limit", "LimitConcurrency(maxConcurrent)", concurrencyKeyType, payloadType);
+        ValidateKeyType(jobName, "rate limit", "LimitRate(count, per)", rateKeyType, payloadType);
     }
 
     /// <summary>A per-key limit reads the payload, so it must name the job's own payload type.</summary>
-    private static void ValidateConcurrencyKeyType(string jobName, ConcurrencyLimit? limit, Type? payloadType)
+    private static void ValidateKeyType(string jobName, string limitName, string limitWithoutKey, Type? keyPayloadType, Type? payloadType)
     {
-        if (limit is null || limit.PayloadType is null)
+        if (keyPayloadType is null)
         {
             return;
         }
@@ -287,15 +300,15 @@ public sealed class KairoBuilder
         if (payloadType is null)
         {
             throw new ArgumentException(
-                $"Job '{jobName}' has no payload, so its concurrency limit cannot have a key. Use LimitConcurrency(maxConcurrent).",
-                nameof(limit));
+                $"Job '{jobName}' has no payload, so its {limitName} cannot have a key. Use {limitWithoutKey}.",
+                nameof(payloadType));
         }
 
-        if (limit.PayloadType != payloadType)
+        if (keyPayloadType != payloadType)
         {
             throw new ArgumentException(
-                $"Job '{jobName}' has payload type '{payloadType.Name}', but its concurrency key reads '{limit.PayloadType.Name}'.",
-                nameof(limit));
+                $"Job '{jobName}' has payload type '{payloadType.Name}', but its {limitName} key reads '{keyPayloadType.Name}'.",
+                nameof(payloadType));
         }
     }
 

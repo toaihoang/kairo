@@ -476,3 +476,6 @@ static Kairo.Storage.BatchRules.ResolveContinuation(Kairo.Storage.JobRecord! con
 static Kairo.Storage.BatchRules.ValidateNewBatch(Kairo.Storage.BatchRecord! batch, System.Collections.Generic.IReadOnlyList<Kairo.Storage.JobRecord!>! jobs) -> void
 static Kairo.Storage.BatchRules.CancelledReason(Kairo.Storage.BatchRecord! batch) -> string!
 static Kairo.Storage.BatchRules.ReleasedReason(Kairo.Storage.BatchRecord! batch) -> string!
+Kairo.JobOptions.LimitRate(int count, System.TimeSpan per, int burst = 1) -> Kairo.JobOptions!
+Kairo.JobOptions.LimitRate<TPayload>(System.Func<TPayload, string!>! keySelector, int count, System.TimeSpan per, int burst = 1) -> Kairo.JobOptions!
+static Kairo.Storage.KairoLocks.RatePermit(string! jobName, string! key, int permit) -> string!

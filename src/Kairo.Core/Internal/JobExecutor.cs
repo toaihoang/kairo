@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Kairo.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -18,6 +19,7 @@ internal sealed class JobExecutor
     private readonly KairoTelemetry _telemetry;
     private readonly KairoSerializer _serializer;
     private readonly ConcurrencySlots _concurrencySlots;
+    private readonly RatePermits _ratePermits;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<JobExecutor> _logger;
 
@@ -29,6 +31,7 @@ internal sealed class JobExecutor
         KairoTelemetry telemetry,
         KairoSerializer serializer,
         ConcurrencySlots concurrencySlots,
+        RatePermits ratePermits,
         TimeProvider timeProvider,
         ILogger<JobExecutor> logger)
     {
@@ -39,6 +42,7 @@ internal sealed class JobExecutor
         _telemetry = telemetry;
         _serializer = serializer;
         _concurrencySlots = concurrencySlots;
+        _ratePermits = ratePermits;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -83,30 +87,44 @@ internal sealed class JobExecutor
             return new RunResult(KairoTelemetry.OutcomeDeadLettered, new InvalidOperationException(reason));
         }
 
-        ConcurrencyLimit? limit = descriptor.Options.ConcurrencyLimit;
-        if (limit is null)
+        JobOptions options = descriptor.Options;
+        if (options.ConcurrencyLimit is null && options.RateLimit is null)
         {
             return await RunJobAsync(job, owner, descriptor, leaseLost, shutdown).ConfigureAwait(false);
         }
 
-        return await RunWithinConcurrencyLimitAsync(job, owner, descriptor, limit, leaseLost, shutdown).ConfigureAwait(false);
+        return await RunWithinLimitsAsync(job, owner, descriptor, leaseLost, shutdown).ConfigureAwait(false);
     }
 
-    /// <summary>Runs the job only when it can take a slot of its concurrency limit; otherwise it waits and tries again later.</summary>
-    private async Task<RunResult> RunWithinConcurrencyLimitAsync(
+    /// <summary>
+    /// Runs the job only when it can take a slot of its concurrency limit and then a permit of its rate limit;
+    /// otherwise it waits and tries again later. The slot comes first, so a permit is only used by a run that starts.
+    /// </summary>
+    private async Task<RunResult> RunWithinLimitsAsync(
         JobRecord job,
         string owner,
         JobDescriptor descriptor,
-        ConcurrencyLimit limit,
         CancellationToken leaseLost,
         CancellationToken shutdown)
     {
-        string key;
+        ConcurrencyLimit? concurrencyLimit = descriptor.Options.ConcurrencyLimit;
+        RateLimit? rateLimit = descriptor.Options.RateLimit;
+
+        string concurrencyKey = "";
+        string rateKey = "";
         try
         {
-            key = limit.GetKey(job.Payload, _serializer);
+            if (concurrencyLimit is not null)
+            {
+                concurrencyKey = concurrencyLimit.GetKey(job.Payload, _serializer);
+            }
+
+            if (rateLimit is not null)
+            {
+                rateKey = rateLimit.GetKey(job.Payload, _serializer);
+            }
         }
-#pragma warning disable CA1031 // The key selector is user code; a failure is recorded like a failed run.
+#pragma warning disable CA1031 // The key selectors are user code; a failure is recorded like a failed run.
         catch (Exception ex)
 #pragma warning restore CA1031
         {
@@ -114,19 +132,33 @@ internal sealed class JobExecutor
             return new RunResult(keyFailureOutcome, ex);
         }
 
-        bool acquired = await _concurrencySlots.TryAcquireAsync(job, limit, key, CancellationToken.None).ConfigureAwait(false);
-        if (!acquired)
+        if (concurrencyLimit is not null)
         {
-            await WaitForSlotAsync(job, owner, descriptor, limit, key).ConfigureAwait(false);
-            return new RunResult(KairoTelemetry.OutcomeThrottled, Error: null);
+            bool acquired = await _concurrencySlots.TryAcquireAsync(job, concurrencyLimit, concurrencyKey, CancellationToken.None).ConfigureAwait(false);
+            if (!acquired)
+            {
+                await WaitForSlotAsync(job, owner, descriptor, concurrencyLimit, concurrencyKey).ConfigureAwait(false);
+                return new RunResult(KairoTelemetry.OutcomeThrottled, Error: null);
+            }
         }
 
         try
         {
+            if (rateLimit is not null)
+            {
+                bool permitted = await _ratePermits.TryAcquireAsync(job, rateLimit, rateKey, CancellationToken.None).ConfigureAwait(false);
+                if (!permitted)
+                {
+                    await WaitForPermitAsync(job, owner, rateLimit, rateKey).ConfigureAwait(false);
+                    return new RunResult(KairoTelemetry.OutcomeThrottled, Error: null);
+                }
+            }
+
             return await RunJobAsync(job, owner, descriptor, leaseLost, shutdown).ConfigureAwait(false);
         }
         finally
         {
+            // Does nothing when the job holds no slot.
             await _concurrencySlots.ReleaseAsync(job.Id).ConfigureAwait(false);
         }
     }
@@ -330,6 +362,37 @@ internal sealed class JobExecutor
         }).ConfigureAwait(false);
 
         Log.JobThrottled(_logger, job.Id, job.Name, dueAt);
+    }
+
+    /// <summary>
+    /// The rate limit allows no start now: the job tries again once a permit has expired, plus up to one spacing at
+    /// random, so that the jobs that wait do not all come back at the same moment. The attempt does not count.
+    /// </summary>
+    private async Task WaitForPermitAsync(JobRecord job, string owner, RateLimit limit, string key)
+    {
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        TimeSpan spread = limit.Spacing * Random.Shared.NextDouble();
+        DateTimeOffset dueAt = now + limit.PermitDuration + spread;
+
+        string rate = limit.Count.ToString(CultureInfo.InvariantCulture) + " per " + limit.Per.ToString("c", CultureInfo.InvariantCulture);
+        string reason = $"The rate limit of {rate} is reached; waiting for a free permit.";
+        if (key.Length > 0)
+        {
+            reason = $"The rate limit of {rate} for key '{key}' is reached; waiting for a free permit.";
+        }
+
+        await TransitionAsync(new JobTransition
+        {
+            JobId = job.Id,
+            Owner = owner,
+            NewState = JobState.Scheduled,
+            Now = now,
+            DueAt = dueAt,
+            UndoAttempt = true,
+            Reason = reason,
+        }).ConfigureAwait(false);
+
+        Log.JobRateLimited(_logger, job.Id, job.Name, dueAt);
     }
 
     /// <summary>Gives the job back to its queue without counting the attempt.</summary>

@@ -87,4 +87,7 @@ internal static partial class Log
 
     [LoggerMessage(28, LogLevel.Information, "Deleted {Count} completed batch(es) older than their retention of {Retention}.")]
     public static partial void BatchesDeleted(ILogger logger, int count, TimeSpan retention);
+
+    [LoggerMessage(29, LogLevel.Debug, "Job {JobId} ({JobName}) reached its rate limit; it tries again at {DueAt}.")]
+    public static partial void JobRateLimited(ILogger logger, string jobId, string jobName, DateTimeOffset dueAt);
 }
