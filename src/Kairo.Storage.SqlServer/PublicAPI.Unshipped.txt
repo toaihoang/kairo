@@ -44,3 +44,8 @@ Kairo.Storage.SqlServer.SqlServerJobStorage.CreateBatchAsync(Kairo.Storage.Batch
 Kairo.Storage.SqlServer.SqlServerJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Kairo.Storage.SqlServer.SqlServerJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
 Kairo.Storage.SqlServer.SqlServerJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.CreateUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.DeleteUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.GetUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.UserRecord?>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.ListUsersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.UserRecord!>!>!
+Kairo.Storage.SqlServer.SqlServerJobStorage.SaveUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!

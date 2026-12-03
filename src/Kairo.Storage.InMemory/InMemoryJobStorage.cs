@@ -13,7 +13,7 @@ namespace Kairo.Storage.InMemory;
 /// one of the Put/Remove methods, which also report it to the change log, if there is one: that is how
 /// the JSON file storage keeps a durable copy. The indexes are not reported; they follow from the jobs.
 /// </remarks>
-public sealed class InMemoryJobStorage : IJobStorage
+public sealed class InMemoryJobStorage : IJobStorage, IUserStorage
 {
     private readonly Lock _lock = new Lock();
     private readonly IInMemoryChangeLog? _changeLog;
@@ -25,6 +25,7 @@ public sealed class InMemoryJobStorage : IJobStorage
     private readonly Dictionary<string, List<string>> _awaitingJobIdsByParent = new Dictionary<string, List<string>>(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> _awaitingJobIdsByParentBatch = new Dictionary<string, List<string>>(StringComparer.Ordinal);
     private readonly Dictionary<string, BatchRecord> _batches = new Dictionary<string, BatchRecord>(StringComparer.Ordinal);
+    private readonly Dictionary<string, UserRecord> _users = new Dictionary<string, UserRecord>(StringComparer.Ordinal);
     private readonly Dictionary<string, RecurringJobRecord> _recurringJobs = new Dictionary<string, RecurringJobRecord>(StringComparer.Ordinal);
     private readonly Dictionary<string, HeldLock> _locks = new Dictionary<string, HeldLock>(StringComparer.Ordinal);
     private readonly Dictionary<string, ServerRecord> _servers = new Dictionary<string, ServerRecord>(StringComparer.Ordinal);
@@ -594,6 +595,78 @@ public sealed class InMemoryJobStorage : IJobStorage
         }
     }
 
+    /// <inheritdoc/>
+    public Task<UserRecord?> GetUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            _users.TryGetValue(normalizedUserName, out UserRecord? user);
+            return Task.FromResult(user);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<UserRecord>> ListUsersAsync(CancellationToken cancellationToken)
+    {
+        List<UserRecord> users;
+        lock (_lock)
+        {
+            users = new List<UserRecord>(_users.Values);
+        }
+
+        users.Sort((first, second) => string.CompareOrdinal(first.NormalizedUserName, second.NormalizedUserName));
+        return Task.FromResult<IReadOnlyList<UserRecord>>(users);
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> CreateUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+
+        lock (_lock)
+        {
+            if (_users.ContainsKey(user.NormalizedUserName))
+            {
+                return Task.FromResult(false);
+            }
+
+            PutUserWhileLocked(user);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SaveUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+
+        lock (_lock)
+        {
+            if (!_users.ContainsKey(user.NormalizedUserName))
+            {
+                return Task.FromResult(false);
+            }
+
+            PutUserWhileLocked(user);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> DeleteUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (!_users.Remove(normalizedUserName))
+            {
+                return Task.FromResult(false);
+            }
+
+            _changeLog?.UserDeleted(normalizedUserName);
+            return Task.FromResult(true);
+        }
+    }
+
     /// <summary>
     /// Copies every stored record. <paramref name="whileLocked"/> runs before the lock is released, so the
     /// caller can mark which reported changes the copy already contains.
@@ -620,7 +693,8 @@ public sealed class InMemoryJobStorage : IJobStorage
                 _recurringJobs.Values.ToArray(),
                 locks,
                 _servers.Values.ToArray(),
-                _batches.Values.ToArray());
+                _batches.Values.ToArray(),
+                _users.Values.ToArray());
 
             if (whileLocked is not null)
             {
@@ -641,7 +715,7 @@ public sealed class InMemoryJobStorage : IJobStorage
 
         lock (_lock)
         {
-            if (_jobs.Count > 0 || _recurringJobs.Count > 0 || _locks.Count > 0 || _servers.Count > 0 || _batches.Count > 0)
+            if (_jobs.Count > 0 || _recurringJobs.Count > 0 || _locks.Count > 0 || _servers.Count > 0 || _batches.Count > 0 || _users.Count > 0)
             {
                 throw new InvalidOperationException("Records can only be imported into an empty storage.");
             }
@@ -694,6 +768,11 @@ public sealed class InMemoryJobStorage : IJobStorage
             foreach (BatchRecord batch in snapshot.Batches)
             {
                 _batches[batch.Id] = batch;
+            }
+
+            foreach (UserRecord user in snapshot.Users)
+            {
+                _users[user.NormalizedUserName] = user;
             }
         }
     }
@@ -1233,6 +1312,12 @@ public sealed class InMemoryJobStorage : IJobStorage
     {
         _batches.Remove(batchId);
         _changeLog?.BatchDeleted(batchId);
+    }
+
+    private void PutUserWhileLocked(UserRecord user)
+    {
+        _users[user.NormalizedUserName] = user;
+        _changeLog?.UserChanged(user);
     }
 
     /// <summary>A job in the waiting index, ordered by due time, then by insertion order.</summary>

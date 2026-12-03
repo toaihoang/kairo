@@ -221,6 +221,11 @@ public sealed class JsonFileStorageTests : IDisposable
         await storage.CreateAsync(report, CancellationToken.None);
         await storage.AcquireAsync(Request(queue: "batch-a"), CancellationToken.None);
         await storage.TransitionAsync(new JobTransition { JobId = "batch-a", Owner = "worker", NewState = JobState.Succeeded, Now = s_now }, CancellationToken.None);
+
+        UserRecord admin = new UserRecord { UserName = "Admin", NormalizedUserName = "ADMIN", PasswordHash = "hash", Role = UserRole.Admin, SecurityStamp = "stamp", CreatedAt = s_now };
+        await storage.CreateUserAsync(admin, CancellationToken.None);
+        await storage.CreateUserAsync(admin with { UserName = "gone", NormalizedUserName = "GONE" }, CancellationToken.None);
+        await storage.DeleteUserAsync("GONE", CancellationToken.None);
     }
 
     private static async Task AssertEveryKindOfRecordAsync(JsonFileJobStorage storage)
@@ -260,6 +265,10 @@ public sealed class JsonFileStorageTests : IDisposable
         await storage.TransitionAsync(new JobTransition { JobId = "batch-b", Owner = "worker", NewState = JobState.Succeeded, Now = s_now }, CancellationToken.None);
         Assert.Equal(s_now, (await storage.GetBatchAsync("batch", CancellationToken.None))!.CompletedAt);
         Assert.Equal(JobState.Enqueued, (await storage.GetAsync("batch-report", CancellationToken.None))!.State);
+
+        UserRecord admin = Assert.Single(await storage.ListUsersAsync(CancellationToken.None));
+        Assert.Equal("Admin", admin.UserName);
+        Assert.Equal(UserRole.Admin, admin.Role);
     }
 
     private static JobRecord NewJob(string id, string queue = KairoOptions.DefaultQueue)

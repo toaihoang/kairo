@@ -86,3 +86,10 @@ static Kairo.Storage.Testing.JobStorageConformanceTests.BatchJob(string! id, str
 static Kairo.Storage.Testing.JobStorageConformanceTests.GetRequiredBatchAsync(Kairo.Storage.IJobStorage! storage, string! batchId) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord!>!
 static Kairo.Storage.Testing.JobStorageConformanceTests.NewBatch(string! id, int jobCount) -> Kairo.Storage.BatchRecord!
 static Kairo.Storage.Testing.JobStorageConformanceTests.NewBatchContinuation(string! id, string! batchId, Kairo.ContinueWhen continueWhen) -> Kairo.Storage.JobRecord!
+Kairo.Storage.Testing.JobStorageConformanceTests.CreateUserStorageAsync() -> System.Threading.Tasks.Task<Kairo.Storage.IUserStorage!>!
+Kairo.Storage.Testing.JobStorageConformanceTests.CreateUser_FromManyCallersAtOnce_CreatesItOnce() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.CreateUser_ThenGet_ReturnsEveryField_AndListOrdersByName() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.CreateUser_WithANameThatExists_ReturnsFalse_AndKeepsTheFirst() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.DeleteUser_RemovesTheAccount_AndReturnsFalseForAMissingOne() -> System.Threading.Tasks.Task!
+Kairo.Storage.Testing.JobStorageConformanceTests.SaveUser_ReplacesTheAccount_AndReturnsFalseForAMissingOne() -> System.Threading.Tasks.Task!
+static Kairo.Storage.Testing.JobStorageConformanceTests.NewUser(string! userName) -> Kairo.Storage.UserRecord!

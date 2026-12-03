@@ -29,6 +29,11 @@ internal sealed class SqlServerCommands
         trace_parent, trace_state, batch_id, parent_batch_id
         """;
 
+    private const string UserColumns = """
+        normalized_user_name, user_name, password_hash, role, is_disabled, failed_sign_in_count,
+        locked_until, security_stamp, created_at, last_sign_in_at
+        """;
+
     private const string BatchColumns = "id, created_at, job_count, succeeded_count, failed_count, completed_at";
 
     private const string RecurringJobColumns = """
@@ -110,6 +115,42 @@ internal sealed class SqlServerCommands
             """;
 
         GetBatch = $"select {BatchColumns} from {s}.batches where id = @id";
+
+        GetUser = $"select {UserColumns} from {s}.users where normalized_user_name = @normalized_user_name";
+
+        ListUsers = $"select {UserColumns} from {s}.users order by normalized_user_name";
+
+        // UPDLOCK + HOLDLOCK keeps the name locked, even while no account has it, so two creators wait for each other
+        // and only the first inserts. Returns 1 when the account was created.
+        CreateUser = $"""
+            set nocount on;
+            if exists (select 1 from {s}.users with (updlock, holdlock) where normalized_user_name = @normalized_user_name)
+            begin
+                select 0;
+                return;
+            end
+
+            insert into {s}.users ({UserColumns})
+            values (@normalized_user_name, @user_name, @password_hash, @role, @is_disabled, @failed_sign_in_count,
+                    @locked_until, @security_stamp, @created_at, @last_sign_in_at);
+            select 1;
+            """;
+
+        SaveUser = $"""
+            set nocount on;
+            update {s}.users
+            set user_name = @user_name, password_hash = @password_hash, role = @role, is_disabled = @is_disabled,
+                failed_sign_in_count = @failed_sign_in_count, locked_until = @locked_until, security_stamp = @security_stamp,
+                created_at = @created_at, last_sign_in_at = @last_sign_in_at
+            where normalized_user_name = @normalized_user_name;
+            select @@rowcount;
+            """;
+
+        DeleteUser = $"""
+            set nocount on;
+            delete from {s}.users where normalized_user_name = @normalized_user_name;
+            select @@rowcount;
+            """;
 
         ListBatches = $"""
             select {BatchColumns}
@@ -451,6 +492,16 @@ internal sealed class SqlServerCommands
     public string CreateBatch { get; }
 
     public string GetBatch { get; }
+
+    public string GetUser { get; }
+
+    public string ListUsers { get; }
+
+    public string CreateUser { get; }
+
+    public string SaveUser { get; }
+
+    public string DeleteUser { get; }
 
     public string ListBatches { get; }
 

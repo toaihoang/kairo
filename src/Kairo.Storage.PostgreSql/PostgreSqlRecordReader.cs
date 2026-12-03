@@ -35,6 +35,23 @@ internal static class PostgreSqlRecordReader
         };
     }
 
+    public static UserRecord ReadUser(DbDataReader reader)
+    {
+        return new UserRecord
+        {
+            NormalizedUserName = reader.GetString(0),
+            UserName = reader.GetString(1),
+            PasswordHash = reader.GetString(2),
+            Role = (UserRole)reader.GetInt16(3),
+            IsDisabled = reader.GetBoolean(4),
+            FailedSignInCount = reader.GetInt32(5),
+            LockedUntil = GetNullableTime(reader, 6),
+            SecurityStamp = reader.GetString(7),
+            CreatedAt = GetTime(reader, 8),
+            LastSignInAt = GetNullableTime(reader, 9),
+        };
+    }
+
     public static BatchRecord ReadBatch(DbDataReader reader)
     {
         return new BatchRecord

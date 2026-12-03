@@ -18,7 +18,7 @@ namespace Kairo.Storage.JsonFile;
 /// <see cref="JsonFileStorageOptions.CompactAfterEntries"/> lines and when the storage is disposed.
 /// </para>
 /// </remarks>
-public sealed class JsonFileJobStorage : IJobStorage, IAsyncDisposable, IDisposable
+public sealed class JsonFileJobStorage : IJobStorage, IUserStorage, IAsyncDisposable, IDisposable
 {
     private readonly FileStream _lockFile;
     private readonly Journal _journal;
@@ -191,6 +191,36 @@ public sealed class JsonFileJobStorage : IJobStorage, IAsyncDisposable, IDisposa
     public Task<bool> SetRecurringPausedAsync(string name, bool isPaused, DateTimeOffset now, CancellationToken cancellationToken)
     {
         return WriteAsync(_records.SetRecurringPausedAsync(name, isPaused, now, cancellationToken));
+    }
+
+    /// <inheritdoc/>
+    public Task<UserRecord?> GetUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        return _records.GetUserAsync(normalizedUserName, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<UserRecord>> ListUsersAsync(CancellationToken cancellationToken)
+    {
+        return _records.ListUsersAsync(cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> CreateUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        return WriteAsync(_records.CreateUserAsync(user, cancellationToken));
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SaveUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        return WriteAsync(_records.SaveUserAsync(user, cancellationToken));
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> DeleteUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        return WriteAsync(_records.DeleteUserAsync(normalizedUserName, cancellationToken));
     }
 
     /// <inheritdoc/>

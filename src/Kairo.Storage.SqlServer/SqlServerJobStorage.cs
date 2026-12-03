@@ -19,7 +19,7 @@ namespace Kairo.Storage.SqlServer;
 /// needs ICU: an app with InvariantGlobalization cannot open connections.
 /// </para>
 /// </remarks>
-public sealed class SqlServerJobStorage : IJobStorage, IDisposable
+public sealed class SqlServerJobStorage : IJobStorage, IUserStorage, IDisposable
 {
     // SQL Server error numbers.
     private const int PrimaryKeyViolation = 2627;
@@ -545,6 +545,66 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
     }
 
     /// <inheritdoc/>
+    public async Task<UserRecord?> GetUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<UserRecord> users = await RunAsync(
+            async (connection, transaction) =>
+            {
+                await using SqlCommand command = new SqlCommand(_commands.GetUser, connection, transaction);
+                SqlServerParameters.AddText(command, "normalized_user_name", normalizedUserName);
+                return await ReadUsersAsync(command, cancellationToken).ConfigureAwait(false);
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (users.Count == 0)
+        {
+            return null;
+        }
+
+        return users[0];
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<UserRecord>> ListUsersAsync(CancellationToken cancellationToken)
+    {
+        return RunAsync(
+            async (connection, transaction) =>
+            {
+                await using SqlCommand command = new SqlCommand(_commands.ListUsers, connection, transaction);
+                return await ReadUsersAsync(command, cancellationToken).ConfigureAwait(false);
+            },
+            cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> CreateUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return RunUserCommandAsync(_commands.CreateUser, user, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SaveUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return RunUserCommandAsync(_commands.SaveUser, user, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> DeleteUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        return RunAsync(
+            async (connection, transaction) =>
+            {
+                await using SqlCommand command = new SqlCommand(_commands.DeleteUser, connection, transaction);
+                SqlServerParameters.AddText(command, "normalized_user_name", normalizedUserName);
+                object? deleted = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                return Convert.ToInt32(deleted, CultureInfo.InvariantCulture) > 0;
+            },
+            cancellationToken);
+    }
+
+    /// <inheritdoc/>
     public async Task CreateBatchAsync(BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
     {
         BatchRules.ValidateNewBatch(batch, jobs);
@@ -679,6 +739,50 @@ public sealed class SqlServerJobStorage : IJobStorage, IDisposable
         }
 
         return jobs;
+    }
+
+    /// <summary>Runs a command that writes one account and selects 1 when it did.</summary>
+    private Task<bool> RunUserCommandAsync(string commandText, UserRecord user, CancellationToken cancellationToken)
+    {
+        return RunAsync(
+            async (connection, transaction) =>
+            {
+                await using SqlCommand command = new SqlCommand(commandText, connection, transaction);
+                SqlServerParameters.AddText(command, "normalized_user_name", user.NormalizedUserName);
+                SqlServerParameters.AddText(command, "user_name", user.UserName);
+                SqlServerParameters.AddLongText(command, "password_hash", user.PasswordHash);
+                SqlServerParameters.AddSmallInt(command, "role", (int)user.Role);
+                SqlServerParameters.AddBoolean(command, "is_disabled", user.IsDisabled);
+                SqlServerParameters.AddInteger(command, "failed_sign_in_count", user.FailedSignInCount);
+                SqlServerParameters.AddTime(command, "locked_until", user.LockedUntil);
+                SqlServerParameters.AddText(command, "security_stamp", user.SecurityStamp);
+                SqlServerParameters.AddTime(command, "created_at", user.CreatedAt);
+                SqlServerParameters.AddTime(command, "last_sign_in_at", user.LastSignInAt);
+
+                try
+                {
+                    object? changed = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                    return Convert.ToInt32(changed, CultureInfo.InvariantCulture) > 0;
+                }
+                catch (SqlException ex) when (ex.Number == PrimaryKeyViolation)
+                {
+                    // Another server created the same account first.
+                    return false;
+                }
+            },
+            cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<UserRecord>> ReadUsersAsync(SqlCommand command, CancellationToken cancellationToken)
+    {
+        List<UserRecord> users = new List<UserRecord>();
+        await using SqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            users.Add(SqlServerRecordReader.ReadUser(reader));
+        }
+
+        return users;
     }
 
     private static async Task<IReadOnlyList<BatchRecord>> ReadBatchesAsync(SqlCommand command, CancellationToken cancellationToken)

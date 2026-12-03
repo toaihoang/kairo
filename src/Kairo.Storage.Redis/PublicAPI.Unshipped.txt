@@ -44,3 +44,8 @@ Kairo.Storage.Redis.RedisJobStorage.CreateBatchAsync(Kairo.Storage.BatchRecord! 
 Kairo.Storage.Redis.RedisJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Kairo.Storage.Redis.RedisJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
 Kairo.Storage.Redis.RedisJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!
+Kairo.Storage.Redis.RedisJobStorage.CreateUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.Redis.RedisJobStorage.DeleteUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.Redis.RedisJobStorage.GetUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.UserRecord?>!
+Kairo.Storage.Redis.RedisJobStorage.ListUsersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.UserRecord!>!>!
+Kairo.Storage.Redis.RedisJobStorage.SaveUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!

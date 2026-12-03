@@ -118,6 +118,16 @@ internal sealed class Journal : IInMemoryChangeLog, IDisposable
         Append(new JournalEntry { Kind = JournalEntryKind.BatchDeleted, Id = batchId });
     }
 
+    public void UserChanged(UserRecord user)
+    {
+        Append(new JournalEntry { Kind = JournalEntryKind.UserChanged, User = user });
+    }
+
+    public void UserDeleted(string normalizedUserName)
+    {
+        Append(new JournalEntry { Kind = JournalEntryKind.UserDeleted, Id = normalizedUserName });
+    }
+
     /// <summary>
     /// Returns once every change reported so far is on disk. Cancellation is not observed: once a change is in
     /// memory, it must reach the disk, whoever waits for it.
@@ -281,6 +291,7 @@ internal sealed class Journal : IInMemoryChangeLog, IDisposable
             Locks = records.Locks,
             Servers = records.Servers,
             Batches = records.Batches,
+            Users = records.Users,
         };
 
         string temporaryPath = _snapshotPath + ".tmp";

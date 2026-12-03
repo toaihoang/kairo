@@ -10,7 +10,7 @@ namespace Kairo.Storage.PostgreSql;
 /// <remarks>
 /// Times are stored as timestamptz, which keeps microseconds; .NET's 100-nanosecond ticks are truncated.
 /// </remarks>
-public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
+public sealed class PostgreSqlJobStorage : IJobStorage, IUserStorage, IAsyncDisposable
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly bool _ownsDataSource;
@@ -546,6 +546,78 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
     }
 
     /// <inheritdoc/>
+    public async Task<UserRecord?> GetUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.GetUser, connection);
+        PostgreSqlParameters.AddText(command, "normalized_user_name", normalizedUserName);
+
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return PostgreSqlRecordReader.ReadUser(reader);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<UserRecord>> ListUsersAsync(CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.ListUsers, connection);
+
+        List<UserRecord> users = new List<UserRecord>();
+        await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            users.Add(PostgreSqlRecordReader.ReadUser(reader));
+        }
+
+        return users;
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> CreateUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.CreateUser, connection);
+        AddUserParameters(command, user);
+        object? created = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+        return created is not null;
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> SaveUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.SaveUser, connection);
+        AddUserParameters(command, user);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> DeleteUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
+
+        await using NpgsqlConnection connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using NpgsqlCommand command = new NpgsqlCommand(_commands.DeleteUser, connection);
+        PostgreSqlParameters.AddText(command, "normalized_user_name", normalizedUserName);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) > 0;
+    }
+
+    /// <inheritdoc/>
     public async Task CreateBatchAsync(BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
     {
         BatchRules.ValidateNewBatch(batch, jobs);
@@ -690,6 +762,20 @@ public sealed class PostgreSqlJobStorage : IJobStorage, IAsyncDisposable
         }
 
         return connection;
+    }
+
+    private static void AddUserParameters(NpgsqlCommand command, UserRecord user)
+    {
+        PostgreSqlParameters.AddText(command, "normalized_user_name", user.NormalizedUserName);
+        PostgreSqlParameters.AddText(command, "user_name", user.UserName);
+        PostgreSqlParameters.AddText(command, "password_hash", user.PasswordHash);
+        PostgreSqlParameters.AddSmallInt(command, "role", (int)user.Role);
+        PostgreSqlParameters.AddBoolean(command, "is_disabled", user.IsDisabled);
+        PostgreSqlParameters.AddInteger(command, "failed_sign_in_count", user.FailedSignInCount);
+        PostgreSqlParameters.AddTime(command, "locked_until", user.LockedUntil);
+        PostgreSqlParameters.AddText(command, "security_stamp", user.SecurityStamp);
+        PostgreSqlParameters.AddTime(command, "created_at", user.CreatedAt);
+        PostgreSqlParameters.AddTime(command, "last_sign_in_at", user.LastSignInAt);
     }
 
     private static void ValidateNewJob(JobRecord job)

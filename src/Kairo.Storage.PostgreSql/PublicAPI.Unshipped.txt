@@ -49,3 +49,8 @@ Kairo.Storage.PostgreSql.PostgreSqlJobStorage.CreateBatchAsync(Kairo.Storage.Bat
 Kairo.Storage.PostgreSql.PostgreSqlJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Kairo.Storage.PostgreSql.PostgreSqlJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
 Kairo.Storage.PostgreSql.PostgreSqlJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.CreateUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.DeleteUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.GetUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.UserRecord?>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.ListUsersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.UserRecord!>!>!
+Kairo.Storage.PostgreSql.PostgreSqlJobStorage.SaveUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!

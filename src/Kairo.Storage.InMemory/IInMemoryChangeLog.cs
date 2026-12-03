@@ -27,6 +27,10 @@ internal interface IInMemoryChangeLog
 
     /// <summary>A completed batch was deleted; its jobs are kept.</summary>
     void BatchDeleted(string batchId);
+
+    void UserChanged(UserRecord user);
+
+    void UserDeleted(string normalizedUserName);
 }
 
 /// <summary>A lock taken with <see cref="IJobStorage.TryAcquireLockAsync"/>.</summary>
@@ -39,4 +43,5 @@ internal sealed record InMemorySnapshot(
     IReadOnlyList<RecurringJobRecord> RecurringJobs,
     IReadOnlyList<LockSnapshot> Locks,
     IReadOnlyList<ServerRecord> Servers,
-    IReadOnlyList<BatchRecord> Batches);
+    IReadOnlyList<BatchRecord> Batches,
+    IReadOnlyList<UserRecord> Users);

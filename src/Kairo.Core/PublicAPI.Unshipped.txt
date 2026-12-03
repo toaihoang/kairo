@@ -479,3 +479,42 @@ static Kairo.Storage.BatchRules.ReleasedReason(Kairo.Storage.BatchRecord! batch)
 Kairo.JobOptions.LimitRate(int count, System.TimeSpan per, int burst = 1) -> Kairo.JobOptions!
 Kairo.JobOptions.LimitRate<TPayload>(System.Func<TPayload, string!>! keySelector, int count, System.TimeSpan per, int burst = 1) -> Kairo.JobOptions!
 static Kairo.Storage.KairoLocks.RatePermit(string! jobName, string! key, int permit) -> string!
+Kairo.Storage.IUserStorage
+Kairo.Storage.IUserStorage.CreateUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.IUserStorage.DeleteUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.IUserStorage.GetUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.UserRecord?>!
+Kairo.Storage.IUserStorage.ListUsersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.UserRecord!>!>!
+Kairo.Storage.IUserStorage.SaveUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.UserRecord
+Kairo.Storage.UserRecord.<Clone>$() -> Kairo.Storage.UserRecord!
+Kairo.Storage.UserRecord.CreatedAt.get -> System.DateTimeOffset
+Kairo.Storage.UserRecord.CreatedAt.init -> void
+Kairo.Storage.UserRecord.Equals(Kairo.Storage.UserRecord? other) -> bool
+Kairo.Storage.UserRecord.FailedSignInCount.get -> int
+Kairo.Storage.UserRecord.FailedSignInCount.init -> void
+Kairo.Storage.UserRecord.IsDisabled.get -> bool
+Kairo.Storage.UserRecord.IsDisabled.init -> void
+Kairo.Storage.UserRecord.LastSignInAt.get -> System.DateTimeOffset?
+Kairo.Storage.UserRecord.LastSignInAt.init -> void
+Kairo.Storage.UserRecord.LockedUntil.get -> System.DateTimeOffset?
+Kairo.Storage.UserRecord.LockedUntil.init -> void
+Kairo.Storage.UserRecord.NormalizedUserName.get -> string!
+Kairo.Storage.UserRecord.NormalizedUserName.init -> void
+Kairo.Storage.UserRecord.PasswordHash.get -> string!
+Kairo.Storage.UserRecord.PasswordHash.init -> void
+Kairo.Storage.UserRecord.Role.get -> Kairo.Storage.UserRole
+Kairo.Storage.UserRecord.Role.init -> void
+Kairo.Storage.UserRecord.SecurityStamp.get -> string!
+Kairo.Storage.UserRecord.SecurityStamp.init -> void
+Kairo.Storage.UserRecord.UserName.get -> string!
+Kairo.Storage.UserRecord.UserName.init -> void
+Kairo.Storage.UserRecord.UserRecord() -> void
+Kairo.Storage.UserRole
+Kairo.Storage.UserRole.Admin = 1 -> Kairo.Storage.UserRole
+Kairo.Storage.UserRole.Viewer = 0 -> Kairo.Storage.UserRole
+override Kairo.Storage.UserRecord.Equals(object? obj) -> bool
+override Kairo.Storage.UserRecord.GetHashCode() -> int
+override Kairo.Storage.UserRecord.ToString() -> string!
+static Kairo.Storage.UserRecord.Normalize(string! userName) -> string!
+static Kairo.Storage.UserRecord.operator !=(Kairo.Storage.UserRecord? left, Kairo.Storage.UserRecord? right) -> bool
+static Kairo.Storage.UserRecord.operator ==(Kairo.Storage.UserRecord? left, Kairo.Storage.UserRecord? right) -> bool

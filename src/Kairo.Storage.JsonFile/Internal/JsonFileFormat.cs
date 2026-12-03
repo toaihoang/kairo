@@ -17,6 +17,8 @@ internal enum JournalEntryKind
     ServerRemoved,
     BatchChanged,
     BatchDeleted,
+    UserChanged,
+    UserDeleted,
 }
 
 /// <summary>
@@ -43,6 +45,8 @@ internal sealed record JournalEntry
     public ServerRecord? Server { get; init; }
 
     public BatchRecord? Batch { get; init; }
+
+    public UserRecord? User { get; init; }
 }
 
 /// <summary>The snapshot file: every record, and the generation that journal headers must match.</summary>
@@ -66,6 +70,9 @@ internal sealed record SnapshotDocument
 
     /// <summary>Missing in files written before batches existed.</summary>
     public IReadOnlyList<BatchRecord>? Batches { get; init; }
+
+    /// <summary>Missing in files written before dashboard accounts existed.</summary>
+    public IReadOnlyList<UserRecord>? Users { get; init; }
 }
 
 /// <summary>

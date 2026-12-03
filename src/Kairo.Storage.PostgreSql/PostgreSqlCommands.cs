@@ -14,6 +14,11 @@ internal sealed class PostgreSqlCommands
         trace_parent, trace_state, batch_id, parent_batch_id
         """;
 
+    private const string UserColumns = """
+        normalized_user_name, user_name, password_hash, role, is_disabled, failed_sign_in_count,
+        locked_until, security_stamp, created_at, last_sign_in_at
+        """;
+
     private const string BatchColumns = "id, created_at, job_count, succeeded_count, failed_count, completed_at";
 
     private const string RecurringJobColumns = """
@@ -147,6 +152,36 @@ internal sealed class PostgreSqlCommands
             """;
 
         GetBatch = $"select {BatchColumns} from {schema}.batches where id = @id";
+
+        GetUser = $"select {UserColumns} from {schema}.users where normalized_user_name = @normalized_user_name";
+
+        // collate "C": ordinal order, as in every storage.
+        ListUsers = $"select {UserColumns} from {schema}.users order by normalized_user_name collate \"C\"";
+
+        // An account whose name exists is skipped, and no row comes back.
+        CreateUser = $"""
+            insert into {schema}.users ({UserColumns})
+            values (@normalized_user_name, @user_name, @password_hash, @role, @is_disabled, @failed_sign_in_count,
+                    @locked_until, @security_stamp, @created_at, @last_sign_in_at)
+            on conflict (normalized_user_name) do nothing
+            returning normalized_user_name
+            """;
+
+        SaveUser = $"""
+            update {schema}.users
+            set user_name = @user_name,
+                password_hash = @password_hash,
+                role = @role,
+                is_disabled = @is_disabled,
+                failed_sign_in_count = @failed_sign_in_count,
+                locked_until = @locked_until,
+                security_stamp = @security_stamp,
+                created_at = @created_at,
+                last_sign_in_at = @last_sign_in_at
+            where normalized_user_name = @normalized_user_name
+            """;
+
+        DeleteUser = $"delete from {schema}.users where normalized_user_name = @normalized_user_name";
 
         ListBatches = $"""
             select {BatchColumns}
@@ -412,6 +447,16 @@ internal sealed class PostgreSqlCommands
     public string CreateBatchJobs { get; }
 
     public string GetBatch { get; }
+
+    public string GetUser { get; }
+
+    public string ListUsers { get; }
+
+    public string CreateUser { get; }
+
+    public string SaveUser { get; }
+
+    public string DeleteUser { get; }
 
     public string ListBatches { get; }
 

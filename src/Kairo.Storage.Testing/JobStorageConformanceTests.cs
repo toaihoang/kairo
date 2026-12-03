@@ -1297,6 +1297,98 @@ public abstract class JobStorageConformanceTests
         return batch;
     }
 
+    [Fact]
+    public async Task CreateUser_ThenGet_ReturnsEveryField_AndListOrdersByName()
+    {
+        IUserStorage users = await CreateUserStorageAsync();
+        UserRecord bob = NewUser("Bob") with { Role = UserRole.Admin, FailedSignInCount = 2, LockedUntil = Now.AddMinutes(5), LastSignInAt = Now.AddMinutes(-1) };
+        UserRecord alice = NewUser("alice") with { IsDisabled = true };
+
+        Assert.True(await users.CreateUserAsync(bob, CancellationToken.None));
+        Assert.True(await users.CreateUserAsync(alice, CancellationToken.None));
+
+        Assert.Equal(bob, await users.GetUserAsync("BOB", CancellationToken.None));
+        Assert.Null(await users.GetUserAsync("CAROL", CancellationToken.None));
+        Assert.Equal(new[] { alice, bob }, await users.ListUsersAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CreateUser_WithANameThatExists_ReturnsFalse_AndKeepsTheFirst()
+    {
+        IUserStorage users = await CreateUserStorageAsync();
+        UserRecord first = NewUser("admin");
+
+        Assert.True(await users.CreateUserAsync(first, CancellationToken.None));
+        Assert.False(await users.CreateUserAsync(NewUser("ADMIN") with { PasswordHash = "other" }, CancellationToken.None));
+
+        Assert.Equal(first, await users.GetUserAsync("ADMIN", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CreateUser_FromManyCallersAtOnce_CreatesItOnce()
+    {
+        IUserStorage users = await CreateUserStorageAsync();
+        List<Task<bool>> attempts = new List<Task<bool>>();
+        for (int i = 0; i < 10; i++)
+        {
+            UserRecord user = NewUser("admin") with { PasswordHash = "hash-" + i };
+            attempts.Add(Task.Run(() => users.CreateUserAsync(user, CancellationToken.None)));
+        }
+
+        bool[] results = await Task.WhenAll(attempts);
+
+        Assert.Single(results, created => created);
+        Assert.Single(await users.ListUsersAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SaveUser_ReplacesTheAccount_AndReturnsFalseForAMissingOne()
+    {
+        IUserStorage users = await CreateUserStorageAsync();
+        await users.CreateUserAsync(NewUser("admin"), CancellationToken.None);
+        UserRecord changed = NewUser("admin") with { PasswordHash = "new-hash", SecurityStamp = "stamp-2", Role = UserRole.Admin, LastSignInAt = Now.AddHours(1) };
+
+        Assert.True(await users.SaveUserAsync(changed, CancellationToken.None));
+        Assert.False(await users.SaveUserAsync(NewUser("missing"), CancellationToken.None));
+
+        Assert.Equal(changed, await users.GetUserAsync("ADMIN", CancellationToken.None));
+        Assert.Null(await users.GetUserAsync("MISSING", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task DeleteUser_RemovesTheAccount_AndReturnsFalseForAMissingOne()
+    {
+        IUserStorage users = await CreateUserStorageAsync();
+        await users.CreateUserAsync(NewUser("admin"), CancellationToken.None);
+        await users.CreateUserAsync(NewUser("viewer"), CancellationToken.None);
+
+        Assert.True(await users.DeleteUserAsync("ADMIN", CancellationToken.None));
+        Assert.False(await users.DeleteUserAsync("ADMIN", CancellationToken.None));
+
+        Assert.Null(await users.GetUserAsync("ADMIN", CancellationToken.None));
+        Assert.Equal("viewer", Assert.Single(await users.ListUsersAsync(CancellationToken.None)).UserName);
+    }
+
+    /// <summary>A new, empty storage as an <see cref="IUserStorage"/>: every storage must keep dashboard accounts.</summary>
+    protected async Task<IUserStorage> CreateUserStorageAsync()
+    {
+        IJobStorage storage = await CreateStorageAsync();
+        return Assert.IsAssignableFrom<IUserStorage>(storage);
+    }
+
+    protected static UserRecord NewUser(string userName)
+    {
+        return new UserRecord
+        {
+            UserName = userName,
+            NormalizedUserName = UserRecord.Normalize(userName),
+            PasswordHash = "pbkdf2-sha512$210000$c2FsdA==$aGFzaA==",
+            Role = UserRole.Viewer,
+            SecurityStamp = "stamp-1",
+            CreatedAt = Now,
+        };
+    }
+
     /// <summary>A job in a queue of its own, named after it, so <see cref="FinishAsync"/> takes exactly this job.</summary>
     protected static JobRecord OwnQueueJob(string id)
     {

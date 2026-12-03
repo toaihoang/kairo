@@ -39,3 +39,8 @@ Kairo.Storage.JsonFile.JsonFileJobStorage.CreateBatchAsync(Kairo.Storage.BatchRe
 Kairo.Storage.JsonFile.JsonFileJobStorage.DeleteFinishedBatchesAsync(System.DateTimeOffset completedBefore, int maxCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<int>!
 Kairo.Storage.JsonFile.JsonFileJobStorage.GetBatchAsync(string! batchId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.BatchRecord?>!
 Kairo.Storage.JsonFile.JsonFileJobStorage.ListBatchesAsync(Kairo.Storage.BatchQuery! query, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.BatchRecord!>!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.CreateUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.DeleteUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.GetUserAsync(string! normalizedUserName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Kairo.Storage.UserRecord?>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.ListUsersAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kairo.Storage.UserRecord!>!>!
+Kairo.Storage.JsonFile.JsonFileJobStorage.SaveUserAsync(Kairo.Storage.UserRecord! user, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!

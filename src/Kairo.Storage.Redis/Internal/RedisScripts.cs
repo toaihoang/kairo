@@ -16,6 +16,7 @@ namespace Kairo.Storage.Redis.Internal;
 /// recurring, lock:{name}, servers with servers:heartbeat, and the pub/sub channel enqueued.
 /// Batches: batch:{id} (a hash), batches (by creation), batches:completed (by completion),
 /// batch-jobs:{id} (the batch's jobs, by creation) and awaiting-batch:{id} (its awaiting continuations).
+/// Dashboard accounts: user:{normalized name} (a hash) and the set users.
 /// </para>
 /// <para>
 /// Times are microseconds since 1970: Lua numbers are doubles, and these values stay below 2^53, so they
@@ -638,6 +639,35 @@ internal static class RedisScripts
             redis.call('ZREM', P .. 'batches:completed', id)
         end
         return #ids
+        """;
+
+    /// <summary>
+    /// ARGV[5..]: "create" or "replace", then the account's fields as "count, field, value, ...". Creating returns 0
+    /// when the account exists; replacing returns 0 when it does not. Otherwise stores it and returns 1.
+    /// </summary>
+    public const string SaveUser = Library + """
+        local mode = ARGV[5]
+        local user = read_fields(6)
+        local key = P .. 'user:' .. user.normalized
+        local exists = redis.call('EXISTS', key) == 1
+        if mode == 'create' and exists then return 0 end
+        if mode == 'replace' and not exists then return 0 end
+        redis.call('DEL', key)
+        local sets = {}
+        for field, value in pairs(user) do
+            table.insert(sets, field)
+            table.insert(sets, value)
+        end
+        redis.call('HSET', key, unpack(sets))
+        redis.call('SADD', P .. 'users', user.normalized)
+        return 1
+        """;
+
+    /// <summary>ARGV[5]: the normalized name. Returns 1, or 0 when the account does not exist.</summary>
+    public const string DeleteUser = Library + """
+        local removed = redis.call('DEL', P .. 'user:' .. ARGV[5])
+        redis.call('SREM', P .. 'users', ARGV[5])
+        return removed
         """;
 
     /// <summary>ARGV[5..]: name, paused ("1" or "0"), now. Returns 1, or 0 when the recurring job is missing.</summary>

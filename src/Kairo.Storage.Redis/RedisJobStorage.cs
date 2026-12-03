@@ -13,7 +13,7 @@ namespace Kairo.Storage.Redis;
 /// Redis must keep the data: turn on persistence (AOF, with appendfsync everysec or always) and use the
 /// noeviction memory policy, or jobs are lost when Redis restarts or runs out of memory.
 /// </remarks>
-public sealed class RedisJobStorage : IJobStorage, IDisposable
+public sealed class RedisJobStorage : IJobStorage, IUserStorage, IDisposable
 {
     private const string DuplicateIdError = "KAIRO_DUPLICATE_ID";
     private const string ParentNotFoundError = "KAIRO_PARENT_NOT_FOUND";
@@ -422,6 +422,59 @@ public sealed class RedisJobStorage : IJobStorage, IDisposable
     }
 
     /// <inheritdoc/>
+    public async Task<UserRecord?> GetUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        HashEntry[] entries = await _database.HashGetAllAsync(Prefix + "user:" + normalizedUserName).ConfigureAwait(false);
+        if (entries.Length == 0)
+        {
+            return null;
+        }
+
+        return RedisRecords.ReadUser(Flatten(entries));
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<UserRecord>> ListUsersAsync(CancellationToken cancellationToken)
+    {
+        RedisValue[] names = await _database.SetMembersAsync(Prefix + "users").ConfigureAwait(false);
+
+        // An account deleted between the two reads is left out.
+        List<UserRecord> users = new List<UserRecord>();
+        foreach (RedisValue name in names)
+        {
+            UserRecord? user = await GetUserAsync(name.ToString(), cancellationToken).ConfigureAwait(false);
+            if (user is not null)
+            {
+                users.Add(user);
+            }
+        }
+
+        users.Sort((first, second) => string.CompareOrdinal(first.NormalizedUserName, second.NormalizedUserName));
+        return users;
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> CreateUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return SaveUserAsync("create", user);
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SaveUserAsync(UserRecord user, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        return SaveUserAsync("replace", user);
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> DeleteUserAsync(string normalizedUserName, CancellationToken cancellationToken)
+    {
+        List<RedisValue> arguments = new List<RedisValue> { normalizedUserName };
+        return (int)await RunAsync(RedisScripts.DeleteUser, arguments).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
     public async Task CreateBatchAsync(BatchRecord batch, IReadOnlyList<JobRecord> jobs, CancellationToken cancellationToken)
     {
         BatchRules.ValidateNewBatch(batch, jobs);
@@ -498,6 +551,13 @@ public sealed class RedisJobStorage : IJobStorage, IDisposable
         {
             _multiplexer.Dispose();
         }
+    }
+
+    private async Task<bool> SaveUserAsync(string mode, UserRecord user)
+    {
+        List<RedisValue> arguments = new List<RedisValue> { mode };
+        RedisRecords.AddUserFields(arguments, user);
+        return (int)await RunAsync(RedisScripts.SaveUser, arguments).ConfigureAwait(false) == 1;
     }
 
     private static RedisValue[] Flatten(HashEntry[] entries)

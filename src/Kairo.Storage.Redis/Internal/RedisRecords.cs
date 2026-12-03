@@ -107,6 +107,42 @@ internal static class RedisRecords
         };
     }
 
+    /// <summary>The account as "count, field, value, ...", for <see cref="RedisScripts.SaveUser"/>.</summary>
+    public static void AddUserFields(List<RedisValue> arguments, UserRecord user)
+    {
+        List<KeyValuePair<string, string>> fields = new List<KeyValuePair<string, string>>();
+        AddField(fields, "normalized", user.NormalizedUserName);
+        AddField(fields, "name", user.UserName);
+        AddField(fields, "password", user.PasswordHash);
+        AddField(fields, "role", Number((int)user.Role));
+        AddField(fields, "disabled", Flag(user.IsDisabled));
+        AddField(fields, "failed", Number(user.FailedSignInCount));
+        AddField(fields, "locked_until", NullableTime(user.LockedUntil));
+        AddField(fields, "stamp", user.SecurityStamp);
+        AddField(fields, "created", ToMicroseconds(user.CreatedAt));
+        AddField(fields, "last_sign_in", NullableTime(user.LastSignInAt));
+        AddCountedFields(arguments, fields);
+    }
+
+    /// <summary>An account from its hash fields, as "field, value, field, value, ...".</summary>
+    public static UserRecord ReadUser(RedisValue[] flat)
+    {
+        Dictionary<string, string> fields = ToDictionary(flat);
+        return new UserRecord
+        {
+            NormalizedUserName = fields["normalized"],
+            UserName = fields["name"],
+            PasswordHash = fields["password"],
+            Role = (UserRole)int.Parse(fields["role"], CultureInfo.InvariantCulture),
+            IsDisabled = fields["disabled"] == "1",
+            FailedSignInCount = int.Parse(fields["failed"], CultureInfo.InvariantCulture),
+            LockedUntil = NullableTime(fields, "locked_until"),
+            SecurityStamp = fields["stamp"],
+            CreatedAt = FromMicroseconds(fields["created"]),
+            LastSignInAt = NullableTime(fields, "last_sign_in"),
+        };
+    }
+
     /// <summary>A batch from its hash fields, as "field, value, field, value, ...".</summary>
     public static BatchRecord ReadBatch(RedisValue[] flat)
     {
