@@ -7,6 +7,7 @@
     <Project Path="chaos/Kairo.Chaos/Kairo.Chaos.csproj" />
   </Folder>
   <Folder Name="/samples/">
+    <Project Path="samples/Kairo.Samples.AppHost/Kairo.Samples.AppHost.csproj" />
     <Project Path="samples/Kairo.Samples.MinimalApi/Kairo.Samples.MinimalApi.csproj" />
   </Folder>
   <Folder Name="/src/">

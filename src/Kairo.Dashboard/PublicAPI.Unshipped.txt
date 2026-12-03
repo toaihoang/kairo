@@ -16,3 +16,15 @@ Kairo.Dashboard.KairoDashboardOptions.Title.get -> string!
 Kairo.Dashboard.KairoDashboardOptions.Title.set -> void
 Microsoft.AspNetCore.Builder.KairoDashboardEndpointRouteBuilderExtensions
 static Microsoft.AspNetCore.Builder.KairoDashboardEndpointRouteBuilderExtensions.MapKairoDashboard(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! routePrefix = "/kairo", System.Action<Kairo.Dashboard.KairoDashboardOptions!>? configure = null) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+Kairo.Dashboard.DashboardAccountOptions
+Kairo.Dashboard.DashboardAccountOptions.DashboardAccountOptions() -> void
+Kairo.Dashboard.DashboardAccountOptions.InitialAdminPassword.get -> string?
+Kairo.Dashboard.DashboardAccountOptions.InitialAdminPassword.set -> void
+Kairo.Dashboard.DashboardAccountOptions.InitialAdminUserName.get -> string!
+Kairo.Dashboard.DashboardAccountOptions.InitialAdminUserName.set -> void
+Kairo.Dashboard.DashboardAccountOptions.SessionLifetime.get -> System.TimeSpan
+Kairo.Dashboard.DashboardAccountOptions.SessionLifetime.set -> void
+Kairo.Dashboard.KairoDashboardOptions.Accounts.get -> Kairo.Dashboard.DashboardAccountOptions?
+Kairo.Dashboard.KairoDashboardOptions.Accounts.set -> void
+const Kairo.Dashboard.DashboardAccountOptions.MaximumPasswordLength = 128 -> int
+const Kairo.Dashboard.DashboardAccountOptions.MinimumPasswordLength = 8 -> int

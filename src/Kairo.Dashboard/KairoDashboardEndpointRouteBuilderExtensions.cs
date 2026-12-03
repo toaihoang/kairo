@@ -1,6 +1,7 @@
 using Kairo.Dashboard;
 using Kairo.Dashboard.Internal;
 using Kairo.Storage;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -47,6 +48,25 @@ public static class KairoDashboardEndpointRouteBuilderExtensions
         }
 
         options.Validate();
+        if (options.Accounts is not null)
+        {
+            CheckAccountServices(endpoints.ServiceProvider);
+        }
+
         return DashboardEndpoints.Map(endpoints, routePrefix, options);
+    }
+
+    /// <summary>Fails at startup, with what to do, instead of on the first sign-in.</summary>
+    private static void CheckAccountServices(IServiceProvider services)
+    {
+        if (services.GetService<IDataProtectionProvider>() is null)
+        {
+            throw new InvalidOperationException("Dashboard accounts protect their sessions with ASP.NET Core Data Protection: call services.AddDataProtection().");
+        }
+
+        if (services.GetRequiredService<IJobStorage>() is not IUserStorage)
+        {
+            throw new InvalidOperationException("Dashboard accounts need a storage that keeps accounts (IUserStorage), as every Kairo storage does.");
+        }
     }
 }

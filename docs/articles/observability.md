@@ -23,6 +23,15 @@ builder.Services.AddOpenTelemetry()
 | `kairo.job.deleted` | counter | Finished jobs deleted after their retention |
 | `kairo.server.leader` | gauge | 1 while this server leads its application |
 
+## In the Aspire dashboard
+See it all at once with the .NET Aspire sample (Docker must run):
+
+```bash
+dotnet run --project samples/Kairo.Samples.AppHost
+```
+
+It starts PostgreSQL and Redis in containers, two servers of the sample on PostgreSQL (one leads) and one on Redis, and opens the Aspire dashboard. Post to `/welcome?email=a@b.c` on a server, then follow the trace from the HTTP request to the `enqueue` and `process` spans, and the job metrics, in the dashboard. The sample sends its traces, metrics and logs over OTLP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, as Aspire does.
+
 ## Health check
 ```csharp
 builder.Services.AddHealthChecks().AddCheck<KairoHealthCheck>("kairo");
@@ -53,3 +62,24 @@ It is safe by default:
 - **Payloads are hidden** unless `ShowPayloads` is on, because they often hold personal data.
 - **Cross-site requests are refused,** and the pages are server-rendered HTML with no scripts, under a Content Security Policy.
 - It works in Native AOT apps.
+
+## Dashboard accounts
+The dashboard can keep its own accounts, in Kairo's storage, so every server of the application shares them:
+
+```csharp
+builder.Services.AddDataProtection();   // signs the session cookies
+
+app.MapKairoDashboard("/kairo", options =>
+{
+    options.Accounts = new DashboardAccountOptions
+    {
+        InitialAdminPassword = builder.Configuration["KairoDashboard:AdminPassword"],   // from a secret store
+    };
+});
+```
+
+- **Sign in.** Every page asks to sign in. The first admin (`InitialAdminUserName`, "admin") is created when the storage has no account yet; change its password after the first sign-in.
+- **Roles.** Admins run actions and manage accounts on the Users page: create, set a password, make admin or viewer, disable, delete. Viewers see every page but change nothing. At least one enabled admin always remains, and an admin cannot change or delete their own account there.
+- **Passwords** are hashed with PBKDF2-HMAC-SHA512 (210,000 iterations, random salt), 8 to 128 characters. After 5 failed sign-ins in a row the account is locked for 5 minutes; the sign-in page says the same thing for a wrong name, a wrong password and a locked account.
+- **Sessions** are HttpOnly cookies, signed and encrypted with Data Protection, for 8 hours (`SessionLifetime`). Changing a password, a role or the status ends the account's other sessions at once. With several servers, give them one key ring and application name (`SetApplicationName`, `PersistKeysTo...`), so a session made on one server is accepted by the others.
+- Accounts do not replace `LocalRequestsOnly`: open the dashboard to other machines with `LocalRequestsOnly = false`, behind HTTPS.

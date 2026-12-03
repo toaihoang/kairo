@@ -26,14 +26,20 @@ public sealed class KairoDashboardOptions
     /// </summary>
     public bool ShowPayloads { get; set; }
 
-    /// <summary>The number of jobs on one page of the job list, from 1 to <see cref="MaxPageSize"/>.</summary>
-    public int PageSize { get; set; } = 50;
+    /// <summary>The number of rows on one page of a list (jobs, batches, recurring jobs, servers), from 1 to <see cref="MaxPageSize"/>.</summary>
+    public int PageSize { get; set; } = 10;
 
     /// <summary>How often the overview page reloads itself; <see cref="TimeSpan.Zero"/> turns it off.</summary>
     public TimeSpan RefreshInterval { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>The title shown in the page header and the browser tab.</summary>
     public string Title { get; set; } = "Kairo";
+
+    /// <summary>
+    /// Turns on the dashboard's own accounts: every page asks to sign in, admins run actions and manage accounts, and
+    /// viewers only look. <see langword="null"/> (the default) leaves the dashboard without accounts.
+    /// </summary>
+    public DashboardAccountOptions? Accounts { get; set; }
 
     internal void Validate()
     {
@@ -49,5 +55,9 @@ public sealed class KairoDashboardOptions
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(Title);
+        if (Accounts is not null)
+        {
+            Accounts.Validate();
+        }
     }
 }

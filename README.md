@@ -401,6 +401,14 @@ app.MapHealthChecks("/health");
 - **Unhealthy:** no heartbeat for longer than `ServerTimeout`, so the other servers already treat this one as dead.
 - **No server in this process** (an app that only creates jobs): the check asks the storage directly.
 
+See it all at once with the .NET Aspire sample (Docker must run):
+
+```bash
+dotnet run --project samples/Kairo.Samples.AppHost
+```
+
+It starts PostgreSQL and Redis in containers, two servers of the sample on PostgreSQL (one leads) and one on Redis, and opens the Aspire dashboard. Post to `/welcome?email=a@b.c` on a server, then follow the trace from the HTTP request to the `enqueue` and `process` spans, and the job metrics, in the dashboard. The sample sends its traces, metrics and logs over OTLP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, as Aspire does.
+
 ## Dashboard
 `Kairo.Dashboard` adds a web dashboard to an ASP.NET Core app:
 
@@ -408,10 +416,12 @@ app.MapHealthChecks("/health");
 app.MapKairoDashboard("/kairo");
 ```
 
-- **Overview:** job counts per state and queue (every count links to its jobs), the servers with their heartbeats and leader, and the recurring jobs.
+- **Layout:** a sidebar with the job counts per state and queue, a search box that opens a job or batch by id, and tabs for each view. A button collapses the sidebar to icons and another switches the theme (system, light, dark); both choices are kept in cookies. There is no script.
+- **Overview:** the job count of each state, and a card for each of the busiest queues with its newest jobs by state (every count links to its jobs).
 - **Jobs:** the jobs of a state and queue, newest first, page by page.
 - **Job:** every field, the last error with its stack trace, the full history, the parent job or batch and the continuations.
 - **Batches:** every batch with its progress (succeeded, failed, left), and each batch with its jobs.
+- **Recurring** and **Servers:** the schedules with their next run, and the servers with their heartbeats and leader.
 - **Actions:** *Run again* on dead-lettered and cancelled jobs; *Run now*, *Pause* and *Resume* on recurring jobs. The job history records who requeued a job when the user is signed in. Set `ReadOnly = true` to remove the actions.
 
 It is safe by default:
@@ -429,7 +439,28 @@ It is safe by default:
 - **No scripts.** The pages are server-rendered HTML. Every value from storage is HTML-encoded, and a Content Security Policy blocks scripts and framing.
 - **Native AOT:** the endpoints are plain request delegates, so the dashboard works in AOT apps. CI checks this with the AOT sample.
 
-Options: `LocalRequestsOnly`, `ReadOnly`, `ShowPayloads`, `PageSize` (50, at most 200), `RefreshInterval` (the overview reloads every 10 seconds; `TimeSpan.Zero` turns it off) and `Title`.
+Options: `LocalRequestsOnly`, `ReadOnly`, `ShowPayloads`, `PageSize` (10 rows a page, at most 200), `RefreshInterval` (the overview reloads every 10 seconds; `TimeSpan.Zero` turns it off), `Title` and `Accounts`.
+
+### Accounts
+The dashboard can keep its own accounts, in Kairo's storage, so every server of the application shares them:
+
+```csharp
+builder.Services.AddDataProtection();   // signs the session cookies
+
+app.MapKairoDashboard("/kairo", options =>
+{
+    options.Accounts = new DashboardAccountOptions
+    {
+        InitialAdminPassword = builder.Configuration["KairoDashboard:AdminPassword"],   // from a secret store
+    };
+});
+```
+
+- **Sign in.** Every page asks to sign in. The first admin (`InitialAdminUserName`, "admin") is created when the storage has no account yet; change its password after the first sign-in.
+- **Roles.** Admins run actions and manage accounts on the Users page: create, set a password, make admin or viewer, disable, delete. Viewers see every page but change nothing. At least one enabled admin always remains, and an admin cannot change or delete their own account there.
+- **Passwords** are hashed with PBKDF2-HMAC-SHA512 (210,000 iterations, random salt), 8 to 128 characters. After 5 failed sign-ins in a row the account is locked for 5 minutes; the sign-in page says the same thing for a wrong name, a wrong password and a locked account.
+- **Sessions** are HttpOnly cookies, signed and encrypted with Data Protection, for 8 hours (`SessionLifetime`). Changing a password, a role or the status ends the account's other sessions at once. With several servers, give them one key ring and application name (`SetApplicationName`, `PersistKeysTo...`), so a session made on one server is accepted by the others.
+- Accounts do not replace `LocalRequestsOnly`: open the dashboard to other machines with `LocalRequestsOnly = false`, behind HTTPS.
 
 ## Writing a storage provider
 Implement `IJobStorage` (jobs, continuations, batches, recurring jobs, locks, the server registry, listing and retention; `ContinuationRules` and `BatchRules` hold the shared logic), then run the shared conformance tests from `Kairo.Storage.Testing` against it:
@@ -467,7 +498,7 @@ int runs = await host.AdvanceAsync(TimeSpan.FromMinutes(5));   // the job runs h
 | `tests/` | Unit and conformance tests |
 | `benchmarks/` | Storage and throughput benchmarks, and the comparison with Hangfire and Quartz.NET ([results](benchmarks/README.md)) |
 | `chaos/` | The chaos test: servers killed at random on a shared storage ([results](chaos/README.md)) |
-| `samples/` | Sample apps; the Minimal API sample is published with Native AOT in CI and smoke-tested with in-memory, PostgreSQL, Redis and JSON file storage (set `ConnectionStrings__Kairo` for PostgreSQL, `KairoRedis` for Redis, or `KairoJsonFile` for a JSON file) |
+| `samples/` | Sample apps; the Minimal API sample is published with Native AOT in CI and smoke-tested with in-memory, PostgreSQL, Redis and JSON file storage (set `ConnectionStrings__Kairo` for PostgreSQL, `KairoRedis` for Redis, or `KairoJsonFile` for a JSON file). `Kairo.Samples.AppHost` runs it end to end with .NET Aspire |
 
 ## Build
 Requires the .NET SDK pinned in `global.json`: 10.0.403 or later, the first SDK with the fix for the Brotli advisory GHSA-p3jp-9v83-76w9.
