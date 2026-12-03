@@ -35,26 +35,26 @@ internal sealed class DashboardPages
         + "@media (prefers-color-scheme: dark) { :root:not([data-theme=\"light\"]) { " + DarkColors + " } }\n" + """
         * { box-sizing: border-box; }
         html, body { margin: 0; }
-        body { font: 13.5px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); -webkit-font-smoothing: antialiased; background: var(--app); }
+        body { font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); -webkit-font-smoothing: antialiased; background: var(--app); }
         a { color: inherit; text-decoration: none; }
         a:hover { color: var(--accent); }
         svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-        code, .mono { font: 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
+        code, .mono { font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
         .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; background: var(--app); }
         .sidebar { background: var(--side); border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
         .main { position: relative; }
         .topbar, .views { position: sticky; background: var(--app); z-index: 1; }
         .topbar { top: 0; }
         .views { top: 57px; }
-        .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; font-weight: 650; font-size: 15px; }
+        .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; font-weight: 650; font-size: 16px; }
         .logo { width: 24px; height: 24px; border-radius: 7px; background: var(--fg); color: var(--app); display: grid; place-items: center; }
         .logo svg { width: 14px; height: 14px; stroke-width: 2.4; }
-        .side-label { font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; padding: 14px 8px 4px; }
+        .side-label { font-size: 12px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; padding: 14px 8px 4px; }
         .nav-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; color: var(--muted); font-weight: 500; }
         .nav-item:hover { background: var(--hover); color: var(--fg); }
         .nav-item.current { background: var(--app); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
         .nav-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .count { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; min-width: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+        .count { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; min-width: 20px; text-align: center; font-variant-numeric: tabular-nums; }
         .side-foot { padding: 12px 8px 0; display: flex; flex-wrap: wrap; gap: 6px; }
         .main { min-width: 0; display: flex; flex-direction: column; }
         .topbar { display: flex; align-items: center; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
@@ -62,7 +62,7 @@ internal sealed class DashboardPages
         .crumbs b { color: var(--fg); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .search { display: flex; align-items: center; gap: 8px; width: 320px; max-width: 40vw; padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); color: var(--faint); }
         .search input { border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; width: 100%; }
-        .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; background: var(--app); white-space: nowrap; }
+        .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; background: var(--app); white-space: nowrap; }
         .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
         .views { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--line); overflow-x: auto; }
         .views a { display: flex; align-items: center; gap: 8px; padding: 11px 10px; color: var(--muted); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
@@ -70,15 +70,15 @@ internal sealed class DashboardPages
         .views a.current { color: var(--fg); border-bottom-color: var(--fg); }
         .content { padding: 24px; display: flex; flex-direction: column; gap: 20px; }
         .page-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-        .page-head h1 { font-size: 20px; font-weight: 650; margin: 0; display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+        .page-head h1 { font-size: 22px; font-weight: 650; margin: 0; display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
         .page-head .sub { color: var(--muted); }
         .spacer { flex: 1; }
         .back { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 500; }
         .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 12px; }
-        .stat { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--app); }
+        .stat { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--app); }
         a.stat:hover { border-color: var(--faint); color: inherit; }
-        .stat .stat-label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 500; }
-        .stat b { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+        .stat .stat-label { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; }
+        .stat b { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
         .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; align-items: start; }
         .card { border: 1px solid var(--line); border-radius: 14px; background: var(--app); overflow: hidden; }
         .card-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 600; }
@@ -89,8 +89,8 @@ internal sealed class DashboardPages
         .qm-4 { background: linear-gradient(135deg, #f59e0b, #facc15); } .qm-5 { background: linear-gradient(135deg, #ec4899, #8b5cf6); }
         .group + .group { border-top: 1px solid var(--line); }
         .group-head { display: flex; align-items: center; gap: 8px; padding: 10px 16px 6px; color: var(--muted); }
-        .group-label { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--fg); }
-        .group-link { font-size: 12px; color: var(--muted); }
+        .group-label { font-size: 12.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--fg); }
+        .group-link { font-size: 13px; color: var(--muted); }
         .rows { list-style: none; margin: 0; padding: 0 8px 8px; }
         .rows.flat { padding: 0; }
         .row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; min-width: 0; }
@@ -98,20 +98,20 @@ internal sealed class DashboardPages
         .rows.flat .row { border-radius: 0; padding: 10px 16px; border-bottom: 1px solid var(--line); }
         .rows.flat .row:last-child { border-bottom: 0; }
         .row-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; max-width: 55%; }
-        .row-id { color: var(--faint); font: 11.5px ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
-        .row-meta { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+        .row-id { color: var(--faint); font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+        .row-meta { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; white-space: nowrap; }
         .row-meta svg { width: 13px; height: 13px; }
-        .row-error { color: var(--red); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-        .row-date { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
-        .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--soft); text-transform: uppercase; letter-spacing: .02em; white-space: nowrap; }
+        .row-error { color: var(--red); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+        .row-date { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
+        .chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; background: var(--soft); text-transform: uppercase; letter-spacing: .02em; white-space: nowrap; }
         .chip svg { width: 11px; height: 11px; }
         .si { display: inline-flex; color: var(--gray); }
         .si-Enqueued { color: var(--blue); } .si-Scheduled { color: var(--amber); } .si-Processing { color: var(--orange); }
         .si-Succeeded { color: var(--green); } .si-DeadLettered { color: var(--red); } .si-Awaiting, .si-Cancelled { color: var(--gray); }
-        .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 10px 2px 7px; border: 1px solid var(--line); background: var(--soft); }
+        .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; border-radius: 999px; padding: 2px 10px 2px 7px; border: 1px solid var(--line); background: var(--soft); }
         .badge svg { width: 14px; height: 14px; }
         .badge span { color: var(--fg); }
-        .av { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 9.5px; font-weight: 700; color: #fff; flex: none; letter-spacing: .02em; }
+        .av { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; color: #fff; flex: none; letter-spacing: .02em; }
         .av-empty { background: transparent; }
         .av-0 { background: linear-gradient(135deg, #f43f5e, #fb923c); } .av-1 { background: linear-gradient(135deg, #6366f1, #a855f7); }
         .av-2 { background: linear-gradient(135deg, #06b6d4, #3b82f6); } .av-3 { background: linear-gradient(135deg, #10b981, #84cc16); }
@@ -126,9 +126,9 @@ internal sealed class DashboardPages
         button:hover { border-color: var(--faint); }
         button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
         form.action { display: inline; margin: 0; }
-        .list-total { color: var(--muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .list-total { color: var(--muted); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
         .pager { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-        .pager-label { color: var(--muted); font-size: 12px; margin-right: 4px; font-variant-numeric: tabular-nums; }
+        .pager-label { color: var(--muted); font-size: 13px; margin-right: 4px; font-variant-numeric: tabular-nums; }
         .pager .icon-btn { border-color: var(--line); background: var(--app); }
         .pager .icon-btn.disabled { opacity: .35; pointer-events: none; }
         .detail { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
@@ -136,11 +136,11 @@ internal sealed class DashboardPages
         dl { display: grid; grid-template-columns: max-content 1fr; gap: 10px 16px; margin: 0; }
         dt { color: var(--muted); }
         dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-        pre { margin: 0; padding: 12px; background: var(--soft); border: 1px solid var(--line); border-radius: 10px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+        pre { margin: 0; padding: 12px; background: var(--soft); border: 1px solid var(--line); border-radius: 10px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
         .timeline { list-style: none; margin: 0; padding: 0; }
         .timeline li { display: grid; grid-template-columns: 20px 1fr; gap: 10px; padding: 0 0 14px; position: relative; }
         .timeline li:not(:last-child)::before { content: ""; position: absolute; left: 7.5px; top: 20px; bottom: 2px; border-left: 1px dashed var(--line); }
-        .timeline .when { color: var(--muted); font-size: 12px; margin-left: 8px; }
+        .timeline .when { color: var(--muted); font-size: 13px; margin-left: 8px; }
         .timeline p { margin: 2px 0 0; color: var(--muted); }
         .muted { color: var(--muted); }
         .error { color: var(--red); }
@@ -149,7 +149,7 @@ internal sealed class DashboardPages
         .progress .ok { background: var(--green); } .progress .bad { background: var(--red); }
         .login-body { min-height: 100vh; display: grid; place-items: center; background: var(--side); padding: 16px; }
         .login-card { width: 100%; max-width: 380px; background: var(--app); border: 1px solid var(--line); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; gap: 16px; }
-        .login-card h1 { margin: 0; font-size: 20px; }
+        .login-card h1 { margin: 0; font-size: 22px; }
         .form { display: flex; flex-direction: column; gap: 12px; }
         .form label { display: flex; flex-direction: column; gap: 6px; font-weight: 500; }
         .form input.field, .form select.field { width: 100%; }
@@ -162,7 +162,7 @@ internal sealed class DashboardPages
         .account-menu { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
         .account-menu summary { list-style: none; cursor: pointer; }
         .account-menu summary::-webkit-details-marker { display: none; }
-        .account-menu summary small { display: block; color: var(--faint); font-size: 11px; }
+        .account-menu summary small { display: block; color: var(--faint); font-size: 12px; }
         .account-menu .chevron { display: inline-grid; color: var(--faint); transition: transform .15s; }
         .account-menu[open] .chevron { transform: rotate(180deg); }
         .submenu { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 0 14px; padding-left: 8px; border-left: 1px solid var(--line); }
@@ -265,7 +265,7 @@ internal sealed class DashboardPages
 
         BeginPage(html, "Overview", View.Overview, data.Shell, refresh);
         long total = data.Shell.Counts.Sum(count => count.Count);
-        html.Raw("<div class=\"page-head\"><h1>Overview</h1><span class=\"sub\">").Number(total).Raw(" jobs, the newest of each state by queue</span></div>");
+        html.Raw("<div class=\"page-head\"><h1>Overview</h1><span class=\"sub\">").Number(total).Raw(total == 1 ? " job" : " jobs").Raw(", the newest of each state by queue</span></div>");
 
         html.Raw("<div class=\"stats\">");
         foreach (JobState state in StatesInOrder)
